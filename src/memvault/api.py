@@ -1,0 +1,95 @@
+"""REST API routes (mounted under /api)."""
+
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.orm import Session
+
+from memvault import service
+from memvault.auth import require_token
+from memvault.db import get_db
+from memvault.schemas import (
+    CheckpointCreate,
+    ContextOut,
+    MemoryCreate,
+    MemoryOut,
+    SaveResult,
+    StatusUpdate,
+)
+
+router = APIRouter(prefix="/api", dependencies=[Depends(require_token)])
+
+
+def _handle(exc: Exception) -> HTTPException:
+    if isinstance(exc, service.NotFoundError):
+        return HTTPException(status_code=404, detail=str(exc))
+    return HTTPException(status_code=422, detail=str(exc))
+
+
+@router.post("/memories", response_model=SaveResult, status_code=201)
+def create_memory(body: MemoryCreate, db: Session = Depends(get_db)):
+    try:
+        memory, conflicts = service.save_memory(db, **body.model_dump())
+    except (ValueError, service.NotFoundError) as exc:
+        raise _handle(exc) from exc
+    return {"memory": memory.to_dict(), "possible_conflicts": [c.to_dict() for c in conflicts]}
+
+
+@router.get("/memories/search", response_model=list[MemoryOut])
+def search_memories(
+    project: str,
+    q: str = Query(min_length=1),
+    limit: int = Query(10, ge=1, le=100),
+    mode: Literal["hybrid", "vector", "keyword"] = "hybrid",
+    include_superseded: bool = False,
+    db: Session = Depends(get_db),
+):
+    results = service.search(
+        db, project=project, query=q, limit=limit, mode=mode, include_superseded=include_superseded
+    )
+    return [r.to_dict() for r in results]
+
+
+@router.get("/memories/{memory_id}", response_model=MemoryOut)
+def read_memory(memory_id: int, db: Session = Depends(get_db)):
+    try:
+        return service.get_memory(db, memory_id).to_dict()
+    except service.NotFoundError as exc:
+        raise _handle(exc) from exc
+
+
+@router.patch("/memories/{memory_id}/status", response_model=MemoryOut)
+def update_status(memory_id: int, body: StatusUpdate, db: Session = Depends(get_db)):
+    try:
+        return service.set_status(db, memory_id, body.status, body.superseded_by).to_dict()
+    except (ValueError, service.NotFoundError) as exc:
+        raise _handle(exc) from exc
+
+
+@router.get("/projects")
+def projects(db: Session = Depends(get_db)):
+    return service.list_projects(db)
+
+
+@router.get("/projects/{project}/context", response_model=ContextOut)
+def context(
+    project: str,
+    q: str | None = None,
+    token_budget: int | None = Query(None, ge=100, le=32000),
+    db: Session = Depends(get_db),
+):
+    text = service.compile_context(db, project=project, query=q, token_budget=token_budget)
+    return {"project": project.strip().lower(), "context": text}
+
+
+@router.post("/projects/{project}/checkpoint", response_model=MemoryOut, status_code=201)
+def create_checkpoint(project: str, body: CheckpointCreate, db: Session = Depends(get_db)):
+    try:
+        return service.checkpoint(db, project=project, **body.model_dump()).to_dict()
+    except ValueError as exc:
+        raise _handle(exc) from exc
+
+
+@router.get("/export")
+def export(project: str | None = None, db: Session = Depends(get_db)):
+    return {"version": 1, "memories": service.export(db, project)}

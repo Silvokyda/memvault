@@ -1,0 +1,374 @@
+"""Core memory operations, shared by the REST API and the MCP server."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass
+from typing import Literal
+
+from sqlalchemy import Text, cast, func, select
+from sqlalchemy.orm import Session
+
+from memvault.config import get_settings
+from memvault.embeddings import get_embedder
+from memvault.models import Memory, MemoryKind, MemoryStatus
+
+SearchMode = Literal["hybrid", "vector", "keyword"]
+RRF_K = 60
+
+
+class NotFoundError(LookupError):
+    pass
+
+
+@dataclass
+class ScoredMemory:
+    memory: Memory
+    score: float
+
+    def to_dict(self) -> dict:
+        return {**self.memory.to_dict(), "score": round(self.score, 6)}
+
+
+# --------------------------------------------------------------------------- writes
+
+
+def save_memory(
+    db: Session,
+    *,
+    project: str,
+    content: str,
+    kind: str = MemoryKind.FACT,
+    status: str = MemoryStatus.VERIFIED,
+    source: str | None = None,
+    tags: Iterable[str] = (),
+    meta: dict | None = None,
+    supersedes: Iterable[int] = (),
+) -> tuple[Memory, list[ScoredMemory]]:
+    """Store a memory. Returns it with any existing memories that may conflict with it.
+
+    `supersedes` lists ids of memories this one replaces; they are marked superseded.
+    Possible conflicts are similar, still-current memories of the same kind in the same
+    project. The caller (usually an LLM) decides whether to supersede them.
+    """
+    kind = MemoryKind(kind)
+    status = MemoryStatus(status)
+    if status is MemoryStatus.SUPERSEDED:
+        raise ValueError("A new memory cannot be created as superseded")
+
+    project = _clean_project(project)
+    content = content.strip()
+    if not content:
+        raise ValueError("content must not be empty")
+
+    [embedding] = get_embedder().embed([content])
+    memory = Memory(
+        project=project,
+        kind=kind,
+        status=status,
+        content=content,
+        source=source,
+        tags=sorted({t.strip().lower() for t in tags if t.strip()}),
+        meta=meta or {},
+        embedding=embedding,
+    )
+    db.add(memory)
+    db.flush()
+
+    superseded_ids = set(supersedes)
+    for old_id in superseded_ids:
+        _mark_superseded(db, old_id, memory)
+
+    conflicts = _possible_conflicts(db, memory, exclude=superseded_ids | {memory.id})
+    db.refresh(memory)
+    return memory, conflicts
+
+
+def set_status(
+    db: Session, memory_id: int, status: str, superseded_by: int | None = None
+) -> Memory:
+    memory = _get(db, memory_id)
+    status = MemoryStatus(status)
+    if status is MemoryStatus.SUPERSEDED:
+        if superseded_by is None:
+            raise ValueError("superseded_by is required when marking a memory superseded")
+        _mark_superseded(db, memory_id, _get(db, superseded_by))
+    else:
+        memory.status = status
+        memory.superseded_by_id = None
+    db.flush()
+    db.refresh(memory)
+    return memory
+
+
+def checkpoint(
+    db: Session,
+    *,
+    project: str,
+    goal: str,
+    done: Iterable[str] = (),
+    next_steps: Iterable[str] = (),
+    decisions: Iterable[str] = (),
+    open_questions: Iterable[str] = (),
+    files: Iterable[str] = (),
+    source: str | None = None,
+) -> Memory:
+    """Record where work stands so another model or session can continue it.
+
+    The new checkpoint supersedes the project's previous current checkpoint.
+    """
+    sections = {
+        "done": list(done),
+        "next_steps": list(next_steps),
+        "decisions": list(decisions),
+        "open_questions": list(open_questions),
+        "files": list(files),
+    }
+    lines = [f"Goal: {goal.strip()}"]
+    titles = {
+        "done": "Done",
+        "next_steps": "Next steps",
+        "decisions": "Decisions",
+        "open_questions": "Open questions",
+        "files": "Files",
+    }
+    for key, items in sections.items():
+        if items:
+            lines.append(f"{titles[key]}:")
+            lines.extend(f"- {item}" for item in items)
+
+    previous = db.scalars(
+        select(Memory.id).where(
+            Memory.project == _clean_project(project),
+            Memory.kind == MemoryKind.CHECKPOINT,
+            Memory.status != MemoryStatus.SUPERSEDED,
+        )
+    ).all()
+    memory, _ = save_memory(
+        db,
+        project=project,
+        content="\n".join(lines),
+        kind=MemoryKind.CHECKPOINT,
+        status=MemoryStatus.VERIFIED,
+        source=source,
+        meta={"goal": goal.strip(), **sections},
+        supersedes=previous,
+    )
+    return memory
+
+
+# --------------------------------------------------------------------------- reads
+
+
+def search(
+    db: Session,
+    *,
+    project: str,
+    query: str,
+    limit: int = 10,
+    mode: SearchMode = "hybrid",
+    include_superseded: bool = False,
+    status_aware: bool = True,
+    kinds: Iterable[str] | None = None,
+) -> list[ScoredMemory]:
+    """Hybrid search: full-text and vector rankings fused with reciprocal rank fusion.
+
+    With status_aware=True (default) superseded memories are excluded unless requested,
+    and proposed memories are down-weighted relative to verified ones.
+    """
+    project = _clean_project(project)
+    pool = max(limit * 4, 20)
+    base = select(Memory).where(Memory.project == project)
+    if not include_superseded:
+        base = base.where(Memory.status != MemoryStatus.SUPERSEDED)
+    if kinds:
+        base = base.where(Memory.kind.in_([MemoryKind(k) for k in kinds]))
+
+    scores: dict[int, float] = {}
+    by_id: dict[int, Memory] = {}
+
+    if mode in ("hybrid", "vector"):
+        [qvec] = get_embedder().embed([query])
+        rows = db.scalars(base.order_by(Memory.embedding.cosine_distance(qvec)).limit(pool)).all()
+        _fuse(rows, scores, by_id)
+
+    if mode in ("hybrid", "keyword"):
+        # OR the query terms so natural-language questions still match; ts_rank orders
+        # documents that match more terms first.
+        tsq = func.to_tsquery(
+            "english",
+            func.replace(cast(func.plainto_tsquery("english", query), Text), "&", "|"),
+        )
+        rows = db.scalars(
+            base.where(Memory.search_tsv.op("@@")(tsq))
+            .order_by(func.ts_rank(Memory.search_tsv, tsq).desc())
+            .limit(pool)
+        ).all()
+        _fuse(rows, scores, by_id)
+
+    weight = get_settings().proposed_weight
+    results = []
+    for mid, score in scores.items():
+        mem = by_id[mid]
+        if status_aware:
+            if mem.status == MemoryStatus.PROPOSED:
+                score *= weight
+            elif mem.status == MemoryStatus.SUPERSEDED:
+                score *= 0.5
+        results.append(ScoredMemory(mem, score))
+
+    results.sort(key=lambda r: (r.score, r.memory.created_at), reverse=True)
+    return results[:limit]
+
+
+def compile_context(
+    db: Session, *, project: str, query: str | None = None, token_budget: int | None = None
+) -> str:
+    """Build a bounded, clearly labelled context block for a model to read.
+
+    Sections, in priority order: latest checkpoint, current (verified) memories,
+    proposed memories, and recently superseded memories marked as history.
+    """
+    project = _clean_project(project)
+    budget = token_budget or get_settings().context_token_budget
+
+    def recent(status: MemoryStatus, limit: int, exclude_kind: str | None = None) -> list[Memory]:
+        stmt = select(Memory).where(Memory.project == project, Memory.status == status)
+        if exclude_kind:
+            stmt = stmt.where(Memory.kind != exclude_kind)
+        return list(db.scalars(stmt.order_by(Memory.created_at.desc()).limit(limit)))
+
+    latest_checkpoint = db.scalars(
+        select(Memory)
+        .where(
+            Memory.project == project,
+            Memory.kind == MemoryKind.CHECKPOINT,
+            Memory.status == MemoryStatus.VERIFIED,
+        )
+        .order_by(Memory.created_at.desc())
+        .limit(1)
+    ).first()
+
+    if query:
+        hits = [r.memory for r in search(db, project=project, query=query, limit=30)]
+        current = [m for m in hits if m.status == MemoryStatus.VERIFIED and m.kind != "checkpoint"]
+        proposed = [m for m in hits if m.status == MemoryStatus.PROPOSED]
+    else:
+        current = recent(MemoryStatus.VERIFIED, 30, exclude_kind=MemoryKind.CHECKPOINT)
+        proposed = recent(MemoryStatus.PROPOSED, 10)
+    history = recent(MemoryStatus.SUPERSEDED, 5, exclude_kind=MemoryKind.CHECKPOINT)
+
+    out: list[str] = [f"# Memory context for project '{project}'"]
+    used = _tokens(out[0])
+
+    def add_section(title: str, items: list[str]) -> None:
+        nonlocal used
+        if not items:
+            return
+        header = f"\n## {title}"
+        if used + _tokens(header) > budget:
+            return
+        out.append(header)
+        used += _tokens(header)
+        for item in items:
+            cost = _tokens(item)
+            if used + cost > budget:
+                out.append("- ... (truncated to fit token budget)")
+                return
+            out.append(item)
+            used += cost
+
+    if latest_checkpoint:
+        add_section("Latest checkpoint (where work stands)", [latest_checkpoint.content])
+    add_section("Current (verified)", [_line(m) for m in current])
+    add_section("Proposed / not yet confirmed", [_line(m) for m in proposed])
+    add_section(
+        "History (superseded - do NOT treat as current)",
+        [f"{_line(m)} -> replaced by #{m.superseded_by_id}" for m in history],
+    )
+    if len(out) == 1:
+        out.append("\nNo memories stored for this project yet.")
+    return "\n".join(out)
+
+
+def get_memory(db: Session, memory_id: int) -> Memory:
+    return _get(db, memory_id)
+
+
+def list_projects(db: Session) -> list[dict]:
+    rows = db.execute(
+        select(Memory.project, func.count(), func.max(Memory.created_at))
+        .group_by(Memory.project)
+        .order_by(func.max(Memory.created_at).desc())
+    ).all()
+    return [
+        {"project": p, "memories": n, "last_updated": ts.isoformat() if ts else None}
+        for p, n, ts in rows
+    ]
+
+
+def export(db: Session, project: str | None = None) -> list[dict]:
+    stmt = select(Memory).order_by(Memory.id)
+    if project:
+        stmt = stmt.where(Memory.project == _clean_project(project))
+    return [m.to_dict() for m in db.scalars(stmt)]
+
+
+# --------------------------------------------------------------------------- helpers
+
+
+def _get(db: Session, memory_id: int) -> Memory:
+    memory = db.get(Memory, memory_id)
+    if memory is None:
+        raise NotFoundError(f"memory {memory_id} not found")
+    return memory
+
+
+def _mark_superseded(db: Session, old_id: int, new: Memory) -> None:
+    old = _get(db, old_id)
+    if old.id == new.id:
+        raise ValueError("a memory cannot supersede itself")
+    if old.project != new.project:
+        raise ValueError("a memory can only supersede memories in the same project")
+    old.status = MemoryStatus.SUPERSEDED
+    old.superseded_by_id = new.id
+
+
+def _possible_conflicts(db: Session, memory: Memory, exclude: set[int]) -> list[ScoredMemory]:
+    threshold = get_settings().effective_conflict_threshold
+    distance = Memory.embedding.cosine_distance(memory.embedding)
+    rows = db.execute(
+        select(Memory, distance)
+        .where(
+            Memory.project == memory.project,
+            Memory.kind == memory.kind,
+            Memory.status != MemoryStatus.SUPERSEDED,
+            Memory.id.not_in(exclude),
+            distance <= 1 - threshold,
+        )
+        .order_by(distance)
+        .limit(5)
+    ).all()
+    return [ScoredMemory(m, 1 - float(d)) for m, d in rows]
+
+
+def _fuse(rows: list[Memory], scores: dict[int, float], by_id: dict[int, Memory]) -> None:
+    for rank, mem in enumerate(rows):
+        by_id[mem.id] = mem
+        scores[mem.id] = scores.get(mem.id, 0.0) + 1.0 / (RRF_K + rank + 1)
+
+
+def _line(m: Memory) -> str:
+    date = m.created_at.date().isoformat() if m.created_at else "?"
+    return f"- [#{m.id} {m.kind}, {date}] {m.content}"
+
+
+def _tokens(text: str) -> int:
+    return max(1, len(text) // 4)
+
+
+def _clean_project(project: str) -> str:
+    project = project.strip().lower()
+    if not project:
+        raise ValueError("project must not be empty")
+    return project

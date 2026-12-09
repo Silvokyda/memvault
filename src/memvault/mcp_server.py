@@ -1,0 +1,159 @@
+"""MCP server exposing the memory tools.
+
+Two ways to run it:
+* Remote (recommended for a VPS): served over Streamable HTTP at /mcp/ by memvault.main.
+* Local stdio: `memvault-mcp` (needs direct access to the database).
+"""
+
+from __future__ import annotations
+
+import anyio
+from mcp.server.mcpserver import MCPServer
+
+from memvault import __version__, service
+from memvault.db import session_scope
+
+INSTRUCTIONS = """\
+memvault is the user's long-term memory, shared across AI tools and models.
+
+How to use it:
+1. At the start of work on a project, call get_context(project) and read it before answering.
+2. Save durable information with save_memory: facts, decisions (with the reason),
+   preferences and tasks. Do not save chit-chat or secrets.
+3. Use status honestly: 'verified' for things that are confirmed true now, 'proposed'
+   for plans or suggestions that have not happened yet.
+4. When something changes, save the new memory and pass the ids it replaces in
+   `supersedes`. If save_memory returns possible_conflicts, decide whether the new
+   memory replaces them; if so, call set_memory_status(id, 'superseded', superseded_by=...).
+5. Before ending a session, call checkpoint() with the goal, what was done, next steps,
+   decisions and open questions, so another model can continue.
+6. Never treat items under 'History (superseded)' as current.
+"""
+
+mcp = MCPServer(name="memvault", version=__version__, instructions=INSTRUCTIONS)
+
+
+async def _run(fn, *args, **kwargs):
+    def call():
+        with session_scope() as db:
+            return fn(db, *args, **kwargs)
+
+    return await anyio.to_thread.run_sync(call)
+
+
+@mcp.tool()
+async def get_context(project: str, query: str | None = None, token_budget: int = 2000) -> str:
+    """Get a compiled, token-bounded memory context for a project.
+
+    Returns the latest checkpoint, current verified memories, proposed memories and recent
+    superseded history. Pass `query` to focus on a topic. Call this before starting work.
+    """
+    return await _run(
+        service.compile_context, project=project, query=query, token_budget=token_budget
+    )
+
+
+@mcp.tool()
+async def save_memory(
+    project: str,
+    content: str,
+    kind: str = "fact",
+    status: str = "verified",
+    tags: list[str] | None = None,
+    supersedes: list[int] | None = None,
+    source: str | None = None,
+) -> dict:
+    """Save one durable memory for a project.
+
+    kind: fact | decision | preference | task | note
+    status: verified (confirmed true now) | proposed (planned or unconfirmed)
+    supersedes: ids of memories this one replaces (they become history).
+    source: the client or model saving it, e.g. "claude-desktop".
+    Returns the saved memory and possible_conflicts: similar current memories that this
+    one may contradict or duplicate.
+    """
+
+    def op(db):
+        memory, conflicts = service.save_memory(
+            db,
+            project=project,
+            content=content,
+            kind=kind,
+            status=status,
+            tags=tags or [],
+            supersedes=supersedes or [],
+            source=source,
+        )
+        return {
+            "memory": memory.to_dict(),
+            "possible_conflicts": [c.to_dict() for c in conflicts],
+        }
+
+    return await _run(op)
+
+
+@mcp.tool()
+async def search_memory(
+    project: str, query: str, limit: int = 10, include_superseded: bool = False
+) -> list[dict]:
+    """Search a project's memories by meaning and keywords (hybrid search).
+
+    Superseded memories are excluded unless include_superseded is true.
+    """
+
+    def op(db):
+        results = service.search(
+            db, project=project, query=query, limit=limit, include_superseded=include_superseded
+        )
+        return [r.to_dict() for r in results]
+
+    return await _run(op)
+
+
+@mcp.tool()
+async def checkpoint(
+    project: str,
+    goal: str,
+    done: list[str] | None = None,
+    next_steps: list[str] | None = None,
+    decisions: list[str] | None = None,
+    open_questions: list[str] | None = None,
+    files: list[str] | None = None,
+    source: str | None = None,
+) -> dict:
+    """Record where work on a project stands so another model or session can continue.
+
+    Replaces the project's previous checkpoint.
+    """
+
+    def op(db):
+        return service.checkpoint(
+            db,
+            project=project,
+            goal=goal,
+            done=done or [],
+            next_steps=next_steps or [],
+            decisions=decisions or [],
+            open_questions=open_questions or [],
+            files=files or [],
+            source=source,
+        ).to_dict()
+
+    return await _run(op)
+
+
+@mcp.tool()
+async def set_memory_status(memory_id: int, status: str, superseded_by: int | None = None) -> dict:
+    """Change a memory's status: verified, proposed or superseded.
+
+    Marking a memory superseded requires superseded_by (the id of the memory replacing it).
+    """
+    return await _run(lambda db: service.set_status(db, memory_id, status, superseded_by).to_dict())
+
+
+def main_stdio() -> None:
+    mcp.run("stdio")
+
+
+if __name__ == "__main__":
+    main_stdio()

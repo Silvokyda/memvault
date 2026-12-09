@@ -1,0 +1,85 @@
+[
+  {
+    "id": "db-migration",
+    "events": [
+      {"content": "The LMS backend database is MySQL 8"},
+      {"content": "We plan to migrate the LMS backend database to PostgreSQL 16", "status": "proposed"},
+      {"content": "The LMS backend database is now PostgreSQL 16; the migration is complete", "supersedes": [0, 1]}
+    ],
+    "query": "Which database does the LMS backend use?",
+    "current": 2,
+    "stale": [0, 1]
+  },
+  {
+    "id": "hosting-move",
+    "events": [
+      {"content": "Production is hosted on a DigitalOcean droplet in Frankfurt"},
+      {"content": "Production hosting moved to a Hetzner VPS in Helsinki", "supersedes": [0]}
+    ],
+    "query": "Where is production hosted?",
+    "current": 1,
+    "stale": [0]
+  },
+  {
+    "id": "frontend-framework",
+    "events": [
+      {"content": "The admin frontend is built with Create React App"},
+      {"content": "The admin frontend was rewritten in Next.js 15 with the app router", "supersedes": [0]}
+    ],
+    "query": "What framework is the admin frontend built with?",
+    "current": 1,
+    "stale": [0]
+  },
+  {
+    "id": "payment-provider",
+    "events": [
+      {"content": "Payments go through Stripe checkout"},
+      {"content": "Payments switched from Stripe to M-Pesa STK push via Daraja", "supersedes": [0]},
+      {"content": "Card payments are handled by Paystack alongside M-Pesa", "status": "proposed"}
+    ],
+    "query": "How are payments processed?",
+    "current": 1,
+    "stale": [0]
+  },
+  {
+    "id": "api-versioning",
+    "events": [
+      {"content": "The public API is served under /v1"},
+      {"content": "The public API moved to /v2; /v1 is deprecated and returns 410", "supersedes": [0]}
+    ],
+    "query": "What is the current public API version path?",
+    "current": 1,
+    "stale": [0]
+  },
+  {
+    "id": "auth-method",
+    "events": [
+      {"content": "Users authenticate with email and password sessions"},
+      {"content": "Authentication uses passwordless magic links", "supersedes": [0]},
+      {"content": "Authentication uses Google OAuth plus magic links as a fallback", "supersedes": [1]}
+    ],
+    "query": "How do users authenticate?",
+    "current": 2,
+    "stale": [0, 1]
+  },
+  {
+    "id": "editor-preference",
+    "events": [
+      {"content": "The user prefers tabs with a width of 4", "kind": "preference"},
+      {"content": "The user now prefers 2-space indentation, no tabs", "kind": "preference", "supersedes": [0]}
+    ],
+    "query": "What indentation style does the user prefer?",
+    "current": 1,
+    "stale": [0]
+  },
+  {
+    "id": "queue-tech",
+    "events": [
+      {"content": "Background jobs run on Celery with a Redis broker"},
+      {"content": "Background jobs were moved from Celery to RQ on the same Redis", "supersedes": [0]}
+    ],
+    "query": "What runs the background jobs?",
+    "current": 1,
+    "stale": [0]
+  }
+]

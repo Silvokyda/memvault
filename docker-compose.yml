@@ -1,0 +1,59 @@
+# Local / single-server deployment.
+#
+#   cp .env.example .env      # then set MEMVAULT_API_TOKEN and POSTGRES_PASSWORD
+#   docker compose up -d
+#
+# For a public VPS with automatic HTTPS, also set MEMVAULT_DOMAIN and run:
+#   docker compose --profile tls up -d
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: memvault
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: memvault
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U memvault -d memvault"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      MEMVAULT_DATABASE_URL: postgresql+psycopg://memvault:${POSTGRES_PASSWORD}@db:5432/memvault
+    depends_on:
+      db:
+        condition: service_healthy
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # lets the app reach Ollama on the host
+    # Bound to localhost only. Use the tls profile (or your own reverse proxy) to expose it.
+    ports:
+      - "127.0.0.1:8000:8000"
+
+  caddy:
+    image: caddy:2
+    profiles: ["tls"]
+    restart: unless-stopped
+    environment:
+      MEMVAULT_DOMAIN: ${MEMVAULT_DOMAIN:?set MEMVAULT_DOMAIN in .env for the tls profile}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - app
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:

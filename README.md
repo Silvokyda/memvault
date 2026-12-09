@@ -1,0 +1,179 @@
+# memvault
+
+**Self-hosted, model-agnostic memory for AI tools, which knows what's current.**
+
+memvault gives Claude, Cursor, ChatGPT-style clients and local models one shared, long-term
+memory that you host yourself. It speaks [MCP](https://modelcontextprotocol.io) and REST,
+runs on a small VPS with `docker compose up`, and is built around one idea most memory
+layers skip:
+
+> Remembering something wrong is worse than forgetting it.
+
+Every memory has a **status**: `proposed`, `verified` or `superseded`. When a fact
+changes, the old one is kept as history but never served as current. So when you move
+from MySQL to PostgreSQL, the next model you open doesn't confidently tell you you're on MySQL.
+
+```
+# Memory context for project 'lms'
+
+## Latest checkpoint (where work stands)
+Goal: Ship v2
+Done:
+- DB migrated
+Next steps:
+- Deploy
+
+## Current (verified)
+- [#3 fact, 2026-12-09] The backend database is PostgreSQL 16; migration completed
+
+## History (superseded - do NOT treat as current)
+- [#1 fact, 2026-12-09] The backend database is MySQL 8 -> replaced by #3
+```
+
+> Status: **v0.1, early.** The core works and is tested; expect breaking changes.
+
+## Features
+
+- **Status-aware memory**: proposed / verified / superseded, with links to what replaced what
+- **Conflict hints**: saving a memory returns similar current memories it may contradict
+- **Hybrid search**: Postgres full-text and pgvector, fused with reciprocal rank fusion
+- **Context compiler**: a token-bounded, clearly labelled context block per project
+- **Checkpoints**: structured handoffs (goal, done, next steps, decisions, open questions)
+  so another model can pick up unfinished work
+- **Project isolation**: memories are namespaced per project
+- **MCP over Streamable HTTP** (remote) or **stdio** (local), plus a REST API
+- **Pluggable embeddings**: offline hash (zero setup), any OpenAI-compatible API, or Ollama
+- **Your data**: Postgres on your own machine, JSON export, Apache 2.0
+
+## Quick start (local)
+
+```bash
+git clone https://github.com/Silvokyda/memvault.git
+cd memvault
+cp .env.example .env
+# set MEMVAULT_API_TOKEN and POSTGRES_PASSWORD (openssl rand -hex 32)
+docker compose up -d
+curl localhost:8000/health
+```
+
+The API is on `http://localhost:8000/api` (docs at `/docs`) and MCP at `http://localhost:8000/mcp`.
+
+## Deploy on a VPS with HTTPS
+
+1. Point a DNS A record (e.g. `memory.example.com`) at your server.
+2. In `.env` set `MEMVAULT_DOMAIN=memory.example.com` and add it to
+   `MEMVAULT_ALLOWED_HOSTS` (e.g. `localhost,localhost:*,memory.example.com`).
+3. Run `docker compose --profile tls up -d`. Caddy gets a Let's Encrypt certificate automatically.
+
+The app port is bound to `127.0.0.1` only; the public entry point is Caddy on 443.
+The server refuses to start without `MEMVAULT_API_TOKEN`. A 2 GB VPS is plenty when
+embeddings come from an API or the hash provider.
+
+## Connect your AI clients
+
+Every request needs `Authorization: Bearer <MEMVAULT_API_TOKEN>`.
+
+**Claude Code**
+```bash
+claude mcp add --transport http memvault https://memory.example.com/mcp \
+  --header "Authorization: Bearer $MEMVAULT_API_TOKEN"
+```
+
+**Cursor** (`~/.cursor/mcp.json`)
+```json
+{
+  "mcpServers": {
+    "memvault": {
+      "url": "https://memory.example.com/mcp",
+      "headers": { "Authorization": "Bearer YOUR_TOKEN" }
+    }
+  }
+}
+```
+
+**Local stdio** (any client that launches MCP servers as a command, with direct DB access)
+```json
+{
+  "mcpServers": {
+    "memvault": {
+      "command": "memvault-mcp",
+      "env": { "MEMVAULT_DATABASE_URL": "postgresql+psycopg://memvault:PASSWORD@localhost:5432/memvault" }
+    }
+  }
+}
+```
+
+> **Web chat apps:** some hosted clients only support OAuth for remote MCP servers and
+> can't send a static bearer token. OAuth support is on the roadmap.
+
+## MCP tools
+
+| Tool | What it does |
+|---|---|
+| `get_context(project, query?, token_budget?)` | Compiled context: checkpoint, current, proposed, history |
+| `save_memory(project, content, kind?, status?, tags?, supersedes?, source?)` | Store a memory; returns possible conflicts |
+| `search_memory(project, query, limit?, include_superseded?)` | Hybrid search |
+| `checkpoint(project, goal, done?, next_steps?, decisions?, open_questions?, files?)` | Record where work stands; replaces the previous checkpoint |
+| `set_memory_status(memory_id, status, superseded_by?)` | Verify, demote or supersede a memory |
+
+The server also sends usage instructions to the model (read context first, save decisions,
+supersede when things change, checkpoint before ending).
+
+## REST API
+
+| Method | Path | |
+|---|---|---|
+| `POST` | `/api/memories` | create (supports `supersedes`) |
+| `GET` | `/api/memories/search?project=&q=` | hybrid search (`mode=hybrid\|vector\|keyword`) |
+| `GET` | `/api/memories/{id}` | read |
+| `PATCH` | `/api/memories/{id}/status` | change status |
+| `GET` | `/api/projects` | list projects |
+| `GET` | `/api/projects/{project}/context` | compiled context |
+| `POST` | `/api/projects/{project}/checkpoint` | create checkpoint |
+| `GET` | `/api/export?project=` | JSON export |
+
+## Evaluation
+
+`eval/` contains a benchmark of stale-fact retrieval: does memory return the *current*
+fact, or an outdated one? Starter results on 8 scenarios (hash embeddings):
+
+| strategy | current fact ranked first | stale fact in top 3 |
+|---|---|---|
+| vector only | 25% | 100% |
+| hybrid, ignoring status | 25% | 100% |
+| status-aware (memvault) | 100% | 0% |
+
+This shows the *retrieval* side works when supersession is recorded. It does not yet
+show that models record supersession reliably; measuring that, and running public
+long-term-memory benchmarks, is the next milestone. See [eval/README.md](eval/README.md).
+
+## Development
+
+```bash
+pip install -e ".[dev]"
+
+# throwaway Postgres + pgvector for tests
+docker run -d --name memvault-test -p 5433:5432 \
+  -e POSTGRES_USER=memvault -e POSTGRES_PASSWORD=memvault -e POSTGRES_DB=memvault_test \
+  pgvector/pgvector:pg16
+
+export MEMVAULT_TEST_DATABASE_URL=postgresql+psycopg://memvault:memvault@localhost:5433/memvault_test
+ruff check . && pytest
+```
+
+Without `MEMVAULT_TEST_DATABASE_URL`, database tests are skipped.
+
+See [docs/architecture.md](docs/architecture.md) for how it fits together.
+
+## Roadmap
+
+- [ ] OAuth for remote MCP (hosted web clients)
+- [ ] Automatic supersession: let a model judge conflicts on save
+- [ ] Run LongMemEval / LoCoMo-style benchmarks; measure cross-model handoff success
+- [ ] Per-project API keys and read-only tokens
+- [ ] Encrypted backups and import from JSON export
+- [ ] Minimal web UI to browse and edit memories
+
+## License
+
+Apache 2.0. See [LICENSE](LICENSE).
