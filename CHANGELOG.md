@@ -3,6 +3,15 @@
 All notable changes are listed here. memvault follows [semantic versioning](https://semver.org);
 until 1.0, minor versions may include breaking changes, which are called out below.
 
+## [0.2.0] - 2026-12-10
+
+### Added
+- `memvault-import-claude-code`: import Claude Code's memory files
+  (`~/.claude/projects/*/memory/*.md`) into memvault. Dry run by default; each project
+  folder becomes a memvault project, and re-running skips memories already imported.
+- MCP prompts `recall` and `checkpoint`, shown as slash commands in clients such as
+  Claude Code (`/mcp__memvault__recall`, `/mcp__memvault__checkpoint`).
+
 ## [0.1.0] - 2026-12-10
 
 First public release.
