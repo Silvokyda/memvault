@@ -47,31 +47,88 @@ Next steps:
 
 ## Quick start (local)
 
+Needs Docker with Compose 2.20 or newer.
+
 ```bash
 git clone https://github.com/Silvokyda/memvault.git
 cd memvault
 cp .env.example .env
-# set MEMVAULT_API_TOKEN and POSTGRES_PASSWORD (openssl rand -hex 32)
+# 1. set MEMVAULT_API_TOKEN and POSTGRES_PASSWORD (openssl rand -hex 32)
+# 2. choose your embedding provider now (see below)
 docker compose up -d
 curl localhost:8000/health
 ```
 
-The API is on `http://localhost:8000/api` (docs at `/docs`) and MCP at `http://localhost:8000/mcp`.
+This pulls the published image (`ghcr.io/silvokyda/memvault`); use `docker compose up -d --build`
+to build from source instead. The API is on `http://localhost:8000/api` (docs at `/docs`,
+click **Authorize** and paste your token) and MCP at `http://localhost:8000/mcp`.
+
+### Choose embeddings before the first start
+
+The vector dimension is fixed when the database is created, so set
+`MEMVAULT_EMBEDDING_PROVIDER` and `MEMVAULT_EMBEDDING_DIM` in `.env` before you store anything:
+
+| Provider | Search quality | Needs |
+|---|---|---|
+| `hash` (default) | keyword-like only | nothing; good for trying memvault out |
+| `openai` | semantic | an API key for any OpenAI-compatible endpoint |
+| `ollama` | semantic | a local Ollama server; fully offline |
+
+To switch later: export, recreate the database with the new settings, and import.
+
+### Using an external database
+
+Any Postgres with the [pgvector](https://github.com/pgvector/pgvector) extension works,
+including free hosted tiers such as Neon and Supabase. In `.env`:
+
+```bash
+# empty: don't start the bundled Postgres (use "tls" on a public server)
+COMPOSE_PROFILES=
+MEMVAULT_DATABASE_URL=postgresql+psycopg://user:password@host/dbname?sslmode=require
+```
+
+`POSTGRES_PASSWORD` is then not needed. Use the provider's direct (non-pooled) connection string.
+
+### Run without Docker
+
+Python 3.11+ and a Postgres with pgvector (an external one is easiest). On Windows,
+use `py` instead of `python3` and `.venv\Scripts\` instead of `.venv/bin/`.
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.lock
+.venv/bin/pip install --no-deps .
+cp .env.example .env    # set MEMVAULT_API_TOKEN and MEMVAULT_DATABASE_URL
+.venv/bin/alembic upgrade head
+.venv/bin/uvicorn memvault.main:app --port 8000
+```
 
 ## Deploy on a VPS with HTTPS
 
 1. Point a DNS A record (e.g. `memory.example.com`) at your server.
-2. In `.env` set `MEMVAULT_DOMAIN=memory.example.com` and add it to
-   `MEMVAULT_ALLOWED_HOSTS` (e.g. `localhost,localhost:*,memory.example.com`).
-3. Run `docker compose --profile tls up -d`. Caddy gets a Let's Encrypt certificate automatically.
+2. In `.env` set `MEMVAULT_DOMAIN=memory.example.com`, add it to
+   `MEMVAULT_ALLOWED_HOSTS` (e.g. `localhost,localhost:*,memory.example.com`),
+   and add `tls` to the profiles: `COMPOSE_PROFILES=db,tls`.
+3. Run `docker compose up -d`. Caddy gets a Let's Encrypt certificate automatically.
 
 The app port is bound to `127.0.0.1` only; the public entry point is Caddy on 443.
-The server refuses to start without `MEMVAULT_API_TOKEN`. A 2 GB VPS is plenty when
-embeddings come from an API or the hash provider.
+The server refuses to start without `MEMVAULT_API_TOKEN`. A 1-2 GB VPS (amd64 or arm64)
+is plenty when embeddings come from an API or the hash provider.
+
+## Upgrading
+
+```bash
+docker compose pull && docker compose up -d
+```
+
+Database migrations run automatically on start. Pin `MEMVAULT_VERSION` in `.env`
+(e.g. `0.1.0`) to upgrade deliberately, and read the [changelog](CHANGELOG.md) first.
+Without Docker: `git pull`, reinstall as above, then `alembic upgrade head`.
 
 ## Backups
 
-All data lives in the `pgdata` volume. Take a nightly dump (e.g. from cron) and copy it off the server:
+With the bundled database, all data lives in the `pgdata` volume. Take a nightly dump
+(e.g. from cron) and copy it off the server:
 
 ```bash
 docker compose exec -T db pg_dump -U memvault -Fc memvault > memvault-$(date +%F).dump
@@ -83,6 +140,7 @@ Restore into a fresh stack with:
 docker compose exec -T db pg_restore -U memvault -d memvault --clean --if-exists < memvault-YYYY-MM-DD.dump
 ```
 
+With an external database, use your provider's backups, or save `GET /api/export` regularly.
 `/health` returns 503 when the database is unreachable, so the Docker healthcheck and any
 uptime monitor will notice an outage.
 
@@ -180,7 +238,7 @@ long-term-memory benchmarks, is the next milestone. See [eval/README.md](eval/RE
 ## Development
 
 ```bash
-pip install -e ".[dev]"
+pip install -c requirements.lock -e ".[dev]"
 
 # throwaway Postgres + pgvector for tests
 docker run -d --name memvault-test -p 5433:5432 \

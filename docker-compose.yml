@@ -1,18 +1,24 @@
-# Local / single-server deployment.
+# Single-server deployment.
 #
-#   cp .env.example .env      # then set MEMVAULT_API_TOKEN and POSTGRES_PASSWORD
+#   cp .env.example .env      # set MEMVAULT_API_TOKEN and POSTGRES_PASSWORD
 #   docker compose up -d
 #
-# For a public VPS with automatic HTTPS, also set MEMVAULT_DOMAIN and run:
-#   docker compose --profile tls up -d
+# Which services start is controlled by COMPOSE_PROFILES in .env:
+#   db   - bundled Postgres + pgvector (default). Remove it to use an external
+#          database (Neon, Supabase, your own) via MEMVAULT_DATABASE_URL.
+#   tls  - Caddy with automatic HTTPS. Add it on a public server and set MEMVAULT_DOMAIN.
+#
+# The app uses the published image; `docker compose up --build` builds from source instead.
 
 services:
   db:
     image: pgvector/pgvector:pg16
+    profiles: ["db"]
     restart: unless-stopped
     environment:
       POSTGRES_USER: memvault
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      # Postgres refuses to start without a password, so a missing value fails loudly.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
       POSTGRES_DB: memvault
     volumes:
       - pgdata:/var/lib/postgresql/data
@@ -23,14 +29,17 @@ services:
       retries: 10
 
   app:
+    image: ghcr.io/silvokyda/memvault:${MEMVAULT_VERSION:-latest}
     build: .
     restart: unless-stopped
     env_file: .env
     environment:
-      MEMVAULT_DATABASE_URL: postgresql+psycopg://memvault:${POSTGRES_PASSWORD}@db:5432/memvault
+      # An external database URL in .env wins; otherwise use the bundled db service.
+      MEMVAULT_DATABASE_URL: ${MEMVAULT_DATABASE_URL:-postgresql+psycopg://memvault:${POSTGRES_PASSWORD:-}@db:5432/memvault}
     depends_on:
       db:
         condition: service_healthy
+        required: false   # skipped when the db profile is off (Compose 2.20+)
     extra_hosts:
       - "host.docker.internal:host-gateway"   # lets the app reach Ollama on the host
     # Bound to localhost only. Use the tls profile (or your own reverse proxy) to expose it.
@@ -42,7 +51,8 @@ services:
     profiles: ["tls"]
     restart: unless-stopped
     environment:
-      MEMVAULT_DOMAIN: ${MEMVAULT_DOMAIN:?set MEMVAULT_DOMAIN in .env for the tls profile}
+      # Set MEMVAULT_DOMAIN in .env; the localhost fallback only serves a local certificate.
+      MEMVAULT_DOMAIN: ${MEMVAULT_DOMAIN:-localhost}
     ports:
       - "80:80"
       - "443:443"

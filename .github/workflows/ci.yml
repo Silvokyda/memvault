@@ -26,7 +26,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -e ".[dev]"
+      - run: pip install -c requirements.lock -e ".[dev]"
       - run: ruff check .
       - run: pytest -q
       - name: Stale-fact benchmark
@@ -39,3 +39,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker build -t memvault:ci .
+      - name: Validate docker-compose.yml (bundled and external database)
+        run: |
+          cp .env.example .env
+          docker compose config --quiet
+          docker compose config --services | grep -qx db
+          COMPOSE_PROFILES=tls MEMVAULT_DATABASE_URL=postgresql+psycopg://u:p@example.com/x \
+            docker compose config > resolved.yml
+          ! grep -qE '^  db:' resolved.yml
+          grep -q 'example.com/x' resolved.yml

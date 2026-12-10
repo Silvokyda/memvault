@@ -1,0 +1,32 @@
+# Changelog
+
+All notable changes are listed here. memvault follows [semantic versioning](https://semver.org);
+until 1.0, minor versions may include breaking changes, which are called out below.
+
+## [0.1.0] - unreleased
+
+First public release.
+
+### Features
+- Status-aware memory (proposed / verified / superseded) with supersession links
+- Conflict hints when saving a memory that resembles a current one
+- Hybrid search: Postgres full-text and pgvector, fused with reciprocal rank fusion
+- Token-bounded context compiler and checkpoints for handing work between models
+- MCP over Streamable HTTP and stdio, plus a REST API with interactive docs at `/docs`
+- Embeddings from a built-in hash embedder, any OpenAI-compatible API, or Ollama
+- JSON export and import (`GET /api/export`, `POST /api/import`); import keeps
+  supersession links, recomputes embeddings and skips duplicates
+
+### Self-hosting
+- Docker image published to `ghcr.io/silvokyda/memvault` for amd64 and arm64
+- Docker Compose with an optional bundled Postgres (`db` profile) or any external
+  Postgres with pgvector, and automatic HTTPS with Caddy (`tls` profile)
+- Pinned dependencies (`requirements.lock`) for reproducible installs
+- Database migrations run automatically on start
+
+### Security and reliability
+- Bearer token required on every API and MCP request; the server refuses to start without one
+- DNS-rebinding protection on the MCP endpoint
+- Input size limits on all writes and queries
+- `/health` checks the database and returns 503 when it is unreachable
+- Embedding provider failures return 502 instead of an opaque error

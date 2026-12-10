@@ -8,9 +8,13 @@ WORKDIR /app
 
 RUN useradd --create-home --uid 1000 memvault
 
+# Dependencies first (pinned), so code changes don't reinstall them.
+COPY requirements.lock ./
+RUN pip install -r requirements.lock
+
 COPY pyproject.toml README.md LICENSE ./
 COPY src ./src
-RUN pip install .
+RUN pip install --no-deps .
 
 COPY alembic.ini ./
 COPY migrations ./migrations
