@@ -3,7 +3,7 @@
 All notable changes are listed here. memvault follows [semantic versioning](https://semver.org);
 until 1.0, minor versions may include breaking changes, which are called out below.
 
-## [0.1.0] - unreleased
+## [0.1.0] - 2026-12-10
 
 First public release.
 
