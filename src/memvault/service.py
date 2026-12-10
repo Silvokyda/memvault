@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Literal
 
 from sqlalchemy import Text, cast, func, select
@@ -26,6 +27,8 @@ MAX_TAG_CHARS = 100
 MAX_META_CHARS = 20_000
 MAX_QUERY_CHARS = 2_000
 MAX_SUPERSEDES = 100
+MAX_IMPORT_MEMORIES = 5_000
+IMPORT_EMBED_BATCH = 100
 
 
 class NotFoundError(LookupError):
@@ -68,19 +71,7 @@ def save_memory(
         raise ValueError("A new memory cannot be created as superseded")
 
     project = _clean_project(project)
-    content = content.strip()
-    if not content:
-        raise ValueError("content must not be empty")
-    if len(content) > MAX_CONTENT_CHARS:
-        raise ValueError(f"content must be at most {MAX_CONTENT_CHARS} characters")
-    if source is not None and len(source) > MAX_SOURCE_CHARS:
-        raise ValueError(f"source must be at most {MAX_SOURCE_CHARS} characters")
-    clean_tags = sorted({t.strip().lower() for t in tags if t.strip()})
-    if len(clean_tags) > MAX_TAGS or any(len(t) > MAX_TAG_CHARS for t in clean_tags):
-        raise ValueError(f"at most {MAX_TAGS} tags of up to {MAX_TAG_CHARS} characters each")
-    meta = meta or {}
-    if len(json.dumps(meta, default=str)) > MAX_META_CHARS:
-        raise ValueError(f"meta must serialize to at most {MAX_META_CHARS} characters")
+    content, clean_tags, meta = _validate_fields(content, source, tags, meta)
     superseded_ids = set(supersedes)
     if len(superseded_ids) > MAX_SUPERSEDES:
         raise ValueError(f"a memory can supersede at most {MAX_SUPERSEDES} others")
@@ -178,6 +169,124 @@ def checkpoint(
         supersedes=previous,
     )
     return memory
+
+
+def import_memories(db: Session, items: list[dict], *, project: str | None = None) -> dict:
+    """Import memories in the format produced by `export`.
+
+    Ids are reassigned; `superseded_by_id` links between imported memories are remapped
+    to the new ids. Embeddings are recomputed with the current provider. A memory whose
+    project, kind and content already exist is skipped, so re-running an import is safe.
+    `project`, if given, overrides the project of every imported memory.
+    """
+    if len(items) > MAX_IMPORT_MEMORIES:
+        raise ValueError(f"at most {MAX_IMPORT_MEMORIES} memories per import")
+    target = _clean_project(project) if project else None
+
+    prepared = []
+    seen_old_ids: set[int] = set()
+    for n, item in enumerate(items):
+        try:
+            old_id = item.get("id")
+            if old_id is not None:
+                if old_id in seen_old_ids:
+                    raise ValueError(f"duplicate id {old_id}")
+                seen_old_ids.add(old_id)
+            content, tags, meta = _validate_fields(
+                item.get("content") or "",
+                item.get("source"),
+                item.get("tags") or (),
+                item.get("meta"),
+            )
+            prepared.append(
+                {
+                    "old_id": old_id,
+                    "project": target or _clean_project(item.get("project") or ""),
+                    "kind": MemoryKind(item.get("kind") or MemoryKind.FACT),
+                    "status": MemoryStatus(item.get("status") or MemoryStatus.VERIFIED),
+                    "content": content,
+                    "source": item.get("source"),
+                    "tags": tags,
+                    "meta": meta,
+                    "superseded_by_old": item.get("superseded_by_id"),
+                    "created_at": item.get("created_at"),
+                }
+            )
+        except ValueError as exc:
+            raise ValueError(f"memory #{n + 1}: {exc}") from exc
+
+    # Existing memories, to skip duplicates and link to them.
+    projects = {p["project"] for p in prepared}
+    existing: dict[tuple[str, str, str], int] = {}
+    if projects:
+        rows = db.execute(
+            select(Memory.project, Memory.kind, Memory.content, Memory.id).where(
+                Memory.project.in_(projects)
+            )
+        ).all()
+        existing = {(p, k, c): i for p, k, c, i in rows}
+
+    id_map: dict[int, int] = {}
+    new_rows: list[tuple[dict, Memory]] = []
+    skipped = 0
+    to_create = []
+    first_in_import: dict[tuple[str, str, str], dict] = {}
+    for p in prepared:
+        key = (p["project"], str(p["kind"]), p["content"])
+        p["aliases"] = []
+        if key in existing:
+            skipped += 1
+            if p["old_id"] is not None:
+                id_map[p["old_id"]] = existing[key]
+        elif key in first_in_import:
+            # Duplicate within this import: point its old id at the first copy.
+            skipped += 1
+            if p["old_id"] is not None:
+                first_in_import[key]["aliases"].append(p["old_id"])
+        else:
+            first_in_import[key] = p
+            to_create.append(p)
+
+    embedder = get_embedder()
+    for start in range(0, len(to_create), IMPORT_EMBED_BATCH):
+        batch = to_create[start : start + IMPORT_EMBED_BATCH]
+        vectors = embedder.embed([p["content"] for p in batch])
+        for p, vec in zip(batch, vectors, strict=True):
+            memory = Memory(
+                project=p["project"],
+                kind=p["kind"],
+                status=p["status"],
+                content=p["content"],
+                source=p["source"],
+                tags=p["tags"],
+                meta=p["meta"],
+                embedding=vec,
+            )
+            if p["created_at"]:
+                try:
+                    memory.created_at = datetime.fromisoformat(p["created_at"])
+                except (TypeError, ValueError):
+                    pass
+            db.add(memory)
+            new_rows.append((p, memory))
+    db.flush()
+
+    for p, memory in new_rows:
+        for old_id in [p["old_id"], *p["aliases"]]:
+            if old_id is not None:
+                id_map[old_id] = memory.id
+    for p, memory in new_rows:
+        if p["superseded_by_old"] is not None:
+            # Superseded memories whose replacement was not imported stay superseded
+            # (history), just without a link.
+            memory.superseded_by_id = id_map.get(p["superseded_by_old"])
+    db.flush()
+
+    return {
+        "imported": len(new_rows),
+        "skipped_duplicates": skipped,
+        "id_map": {str(k): v for k, v in id_map.items()},
+    }
 
 
 # --------------------------------------------------------------------------- reads
@@ -341,6 +450,30 @@ def export(db: Session, project: str | None = None) -> list[dict]:
 
 
 # --------------------------------------------------------------------------- helpers
+
+
+def _validate_fields(
+    content: str, source: str | None, tags: Iterable[str], meta: dict | None
+) -> tuple[str, list[str], dict]:
+    """Check size limits. Returns the cleaned content, tags and meta."""
+    if not isinstance(content, str):
+        raise ValueError("content must be a string")
+    content = content.strip()
+    if not content:
+        raise ValueError("content must not be empty")
+    if len(content) > MAX_CONTENT_CHARS:
+        raise ValueError(f"content must be at most {MAX_CONTENT_CHARS} characters")
+    if source is not None and len(source) > MAX_SOURCE_CHARS:
+        raise ValueError(f"source must be at most {MAX_SOURCE_CHARS} characters")
+    clean_tags = sorted({t.strip().lower() for t in tags if t.strip()})
+    if len(clean_tags) > MAX_TAGS or any(len(t) > MAX_TAG_CHARS for t in clean_tags):
+        raise ValueError(f"at most {MAX_TAGS} tags of up to {MAX_TAG_CHARS} characters each")
+    meta = meta or {}
+    if not isinstance(meta, dict):
+        raise ValueError("meta must be an object")
+    if len(json.dumps(meta, default=str)) > MAX_META_CHARS:
+        raise ValueError(f"meta must serialize to at most {MAX_META_CHARS} characters")
+    return content, clean_tags, meta
 
 
 def _get(db: Session, memory_id: int) -> Memory:

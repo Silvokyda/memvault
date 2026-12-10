@@ -11,6 +11,8 @@ from memvault.db import get_db
 from memvault.schemas import (
     CheckpointCreate,
     ContextOut,
+    ImportRequest,
+    ImportResult,
     MemoryCreate,
     MemoryOut,
     SaveResult,
@@ -104,3 +106,22 @@ def create_checkpoint(project: str, body: CheckpointCreate, db: Session = Depend
 @router.get("/export")
 def export(project: str | None = None, db: Session = Depends(get_db)):
     return {"version": 1, "memories": service.export(db, project)}
+
+
+@router.post("/import", response_model=ImportResult, status_code=201)
+def import_memories(
+    body: ImportRequest,
+    project: str | None = Query(None, max_length=200),
+    db: Session = Depends(get_db),
+):
+    """Import the JSON produced by GET /api/export.
+
+    Ids are reassigned and supersession links are kept. Memories that already exist
+    (same project, kind and content) are skipped. Pass `project` to import everything
+    into one project.
+    """
+    items = [m.model_dump(mode="json") for m in body.memories]
+    try:
+        return service.import_memories(db, items, project=project)
+    except ValueError as exc:
+        raise _handle(exc) from exc

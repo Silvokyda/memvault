@@ -1,5 +1,7 @@
 """Request/response models for the REST API."""
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 from memvault.models import MemoryKind, MemoryStatus
@@ -54,3 +56,29 @@ class SaveResult(BaseModel):
 class ContextOut(BaseModel):
     project: str
     context: str
+
+
+class ImportMemory(BaseModel):
+    """One memory as produced by GET /api/export. Unknown fields are ignored."""
+
+    id: int | None = None
+    project: str = Field(min_length=1, max_length=200)
+    content: str = Field(min_length=1)
+    kind: MemoryKind = MemoryKind.FACT
+    status: MemoryStatus = MemoryStatus.VERIFIED
+    source: str | None = None
+    tags: list[str] = []
+    meta: dict = {}
+    superseded_by_id: int | None = None
+    created_at: str | None = None
+
+
+class ImportRequest(BaseModel):
+    version: Literal[1] = 1
+    memories: list[ImportMemory]
+
+
+class ImportResult(BaseModel):
+    imported: int
+    skipped_duplicates: int
+    id_map: dict[str, int]

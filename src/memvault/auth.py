@@ -2,7 +2,8 @@
 
 import hmac
 
-from fastapi import Header, HTTPException, status
+from fastapi import Depends, HTTPException, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from memvault.config import get_settings
@@ -21,8 +22,14 @@ def token_is_valid(authorization: str | None) -> bool:
     )
 
 
-def require_token(authorization: str | None = Header(default=None)) -> None:
-    """FastAPI dependency for REST routes."""
+_bearer = HTTPBearer(auto_error=False, description="The MEMVAULT_API_TOKEN value")
+
+
+def require_token(
+    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
+) -> None:
+    """FastAPI dependency for REST routes. Also adds the Authorize button to /docs."""
+    authorization = f"{credentials.scheme} {credentials.credentials}" if credentials else None
     if not token_is_valid(authorization):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

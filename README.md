@@ -86,6 +86,18 @@ docker compose exec -T db pg_restore -U memvault -d memvault --clean --if-exists
 `/health` returns 503 when the database is unreachable, so the Docker healthcheck and any
 uptime monitor will notice an outage.
 
+### Moving memories between instances
+
+`GET /api/export` and `POST /api/import` round-trip: post the export file as-is.
+Supersession links are kept (ids are remapped), embeddings are recomputed with the
+target's provider, and memories that already exist are skipped, so re-running is safe.
+
+```bash
+curl -H "Authorization: Bearer $OLD_TOKEN" https://old.example.com/api/export > memories.json
+curl -X POST -H "Authorization: Bearer $NEW_TOKEN" -H "Content-Type: application/json" \
+  --data @memories.json https://new.example.com/api/import
+```
+
 ## Connect your AI clients
 
 Every request needs `Authorization: Bearer <MEMVAULT_API_TOKEN>`.
@@ -148,6 +160,7 @@ supersede when things change, checkpoint before ending).
 | `GET` | `/api/projects/{project}/context` | compiled context |
 | `POST` | `/api/projects/{project}/checkpoint` | create checkpoint |
 | `GET` | `/api/export?project=` | JSON export |
+| `POST` | `/api/import?project=` | import a JSON export (ids remapped, duplicates skipped) |
 
 ## Evaluation
 
@@ -188,7 +201,8 @@ See [docs/architecture.md](docs/architecture.md) for how it fits together.
 - [ ] Automatic supersession: let a model judge conflicts on save
 - [ ] Run LongMemEval / LoCoMo-style benchmarks; measure cross-model handoff success
 - [ ] Per-project API keys and read-only tokens
-- [ ] Encrypted backups and import from JSON export
+- [x] Import from JSON export
+- [ ] Encrypted backups
 - [ ] Minimal web UI to browse and edit memories
 
 ## License
