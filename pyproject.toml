@@ -27,6 +27,7 @@ dev = ["pytest>=8", "ruff>=0.6"]
 
 [project.scripts]
 memvault-mcp = "memvault.mcp_server:main_stdio"
+memvault-import-claude-code = "memvault.claude_code_import:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/memvault"]

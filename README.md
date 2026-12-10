@@ -156,6 +156,21 @@ curl -X POST -H "Authorization: Bearer $NEW_TOKEN" -H "Content-Type: application
   --data @memories.json https://new.example.com/api/import
 ```
 
+### Importing Claude Code's memory
+
+If you've used Claude Code's built-in memory (`~/.claude/projects/*/memory/*.md`), bring it in with:
+
+```bash
+memvault-import-claude-code             # dry run: lists what would be imported, per project
+memvault-import-claude-code --apply     # import into http://localhost:8000
+```
+
+Each project folder becomes a memvault project (`...-Desktop-myapp` becomes `myapp`; use
+`--project NAME` to override). Memory types map to kinds: `project` becomes a fact, `user` and
+`feedback` become preferences, `reference` becomes a note. Re-running skips anything already
+imported. Options: `--url`, `--token` (defaults to `MEMVAULT_API_TOKEN` or `.env`), `--source`.
+Afterwards, keep new memories in one place so the two copies don't drift apart.
+
 ## Connect your AI clients
 
 Every request needs `Authorization: Bearer <MEMVAULT_API_TOKEN>`.
@@ -205,6 +220,13 @@ claude mcp add --transport http memvault https://memory.example.com/mcp \
 
 The server also sends usage instructions to the model (read context first, save decisions,
 supersede when things change, checkpoint before ending).
+
+### Slash commands (MCP prompts)
+
+| Prompt | In Claude Code | What it does |
+|---|---|---|
+| `recall(project, topic?)` | `/mcp__memvault__recall pigee` | Loads the project's memory into the conversation and summarizes where work stands |
+| `checkpoint(project)` | `/mcp__memvault__checkpoint pigee` | Has the model save a checkpoint and any new durable memories before you stop |
 
 ## REST API
 

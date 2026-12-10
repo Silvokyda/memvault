@@ -64,3 +64,38 @@ def test_mcp_tools_round_trip(migrated):
                     assert "Next.js" in text_out and "Add form" in text_out
 
     asyncio.run(run())
+
+
+def test_mcp_prompts(migrated):
+    from sqlalchemy import text
+
+    from memvault import service
+    from memvault.db import get_engine, session_scope
+
+    with get_engine().begin() as conn:
+        conn.execute(text("TRUNCATE memories RESTART IDENTITY CASCADE"))
+    with session_scope() as db:
+        service.save_memory(db, project="demo", content="Payments go through Paystack")
+
+    async def run():
+        app, http, streamable_http_client = _connect()
+        async with app.router.lifespan_context(app), http:
+            async with streamable_http_client("http://localhost/mcp/", http_client=http) as (
+                read,
+                write,
+                *_,
+            ):
+                async with ClientSession(read, write) as session:
+                    await session.initialize()
+                    prompts = {p.name: p for p in (await session.list_prompts()).prompts}
+                    assert {"recall", "checkpoint"} <= set(prompts)
+                    assert [a.name for a in prompts["checkpoint"].arguments] == ["project"]
+
+                    recall = await session.get_prompt("recall", {"project": "demo"})
+                    recall_text = recall.messages[0].content.text
+                    assert "Paystack" in recall_text and "History (superseded)" in recall_text
+
+                    cp = await session.get_prompt("checkpoint", {"project": "demo"})
+                    assert "checkpoint tool" in cp.messages[0].content.text
+
+    asyncio.run(run())

@@ -151,6 +151,43 @@ async def set_memory_status(memory_id: int, status: str, superseded_by: int | No
     return await _run(lambda db: service.set_status(db, memory_id, status, superseded_by).to_dict())
 
 
+# --------------------------------------------------------------------------- prompts
+# MCP prompts show up as slash commands in clients, e.g. /mcp__memvault__recall in
+# Claude Code.
+
+
+@mcp.prompt(title="Recall project memory")
+async def recall(project: str, topic: str = "") -> str:
+    """Load a project's memory from memvault before starting work."""
+    context = await _run(service.compile_context, project=project, query=topic or None)
+    focus = f" Focus on: {topic}." if topic else ""
+    return (
+        f"Here is memvault's memory for project '{project}'.{focus}\n\n"
+        f"{context}\n\n"
+        "Treat 'Current (verified)' as true now and 'Proposed' as not yet confirmed. "
+        "Never treat anything under 'History (superseded)' as current. "
+        "Briefly summarize what you know about this project and where work stands, "
+        "then ask what to work on. While we work, save new durable facts and decisions "
+        "with save_memory, superseding memories they replace."
+    )
+
+
+# Named "checkpoint" for the slash command; the Python name avoids clashing with the tool.
+@mcp.prompt(name="checkpoint", title="Save a checkpoint")
+def checkpoint_prompt(project: str) -> str:
+    """Save where work on a project stands, so another session or model can continue."""
+    return (
+        f"Save a memvault checkpoint for project '{project}' based on this conversation.\n\n"
+        "1. Call the checkpoint tool with: goal, done, next_steps, decisions (with the "
+        "reason), open_questions and files touched. Be specific; another model will "
+        "continue from it without this conversation.\n"
+        "2. Save any durable facts, decisions or preferences learned here with "
+        "save_memory. If one replaces an existing memory, pass its id in `supersedes`.\n"
+        "3. Do not save secrets, credentials or chit-chat.\n"
+        "4. Finish with a short list of what you saved."
+    )
+
+
 def main_stdio() -> None:
     mcp.run("stdio")
 
