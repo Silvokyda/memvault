@@ -3,13 +3,17 @@
 import contextlib
 import logging
 
-from fastapi import FastAPI
+import httpx
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 from mcp.server.transport_security import TransportSecuritySettings
+from sqlalchemy import text
 
 from memvault import __version__
 from memvault.api import router
 from memvault.auth import BearerAuthMiddleware
 from memvault.config import get_settings
+from memvault.db import get_engine
 from memvault.mcp_server import mcp
 
 logger = logging.getLogger("memvault")
@@ -24,6 +28,11 @@ def create_app() -> FastAPI:
         )
     if settings.allow_no_auth:
         logger.warning("Authentication is DISABLED. Never expose this instance to a network.")
+    elif len(settings.api_token) < 32:
+        logger.warning(
+            "MEMVAULT_API_TOKEN is shorter than 32 characters. "
+            "Use a strong random token (e.g. `openssl rand -hex 32`)."
+        )
 
     security = TransportSecuritySettings(
         enable_dns_rebinding_protection=True,
@@ -41,8 +50,22 @@ def create_app() -> FastAPI:
     app = FastAPI(title="memvault", version=__version__, lifespan=lifespan)
     app.include_router(router)
 
+    @app.exception_handler(httpx.HTTPError)
+    async def embedding_provider_error(_: Request, exc: httpx.HTTPError):
+        logger.error("Embedding provider request failed: %s", exc)
+        return JSONResponse(status_code=502, content={"detail": "Embedding provider unavailable"})
+
     @app.get("/health", include_in_schema=False)
     def health():
+        try:
+            with get_engine().connect() as conn:
+                conn.execute(text("SELECT 1"))
+        except Exception:
+            logger.exception("Health check: database unreachable")
+            return JSONResponse(
+                status_code=503,
+                content={"status": "error", "database": "unreachable", "version": __version__},
+            )
         return {"status": "ok", "version": __version__}
 
     app.mount("/mcp", BearerAuthMiddleware(mcp_app))

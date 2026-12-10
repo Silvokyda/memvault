@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Literal
@@ -15,6 +16,16 @@ from memvault.models import Memory, MemoryKind, MemoryStatus
 
 SearchMode = Literal["hybrid", "vector", "keyword"]
 RRF_K = 60
+
+# Input limits. Keep column-backed limits in step with models.py.
+MAX_CONTENT_CHARS = 20_000
+MAX_PROJECT_CHARS = 200
+MAX_SOURCE_CHARS = 200
+MAX_TAGS = 50
+MAX_TAG_CHARS = 100
+MAX_META_CHARS = 20_000
+MAX_QUERY_CHARS = 2_000
+MAX_SUPERSEDES = 100
 
 
 class NotFoundError(LookupError):
@@ -60,6 +71,19 @@ def save_memory(
     content = content.strip()
     if not content:
         raise ValueError("content must not be empty")
+    if len(content) > MAX_CONTENT_CHARS:
+        raise ValueError(f"content must be at most {MAX_CONTENT_CHARS} characters")
+    if source is not None and len(source) > MAX_SOURCE_CHARS:
+        raise ValueError(f"source must be at most {MAX_SOURCE_CHARS} characters")
+    clean_tags = sorted({t.strip().lower() for t in tags if t.strip()})
+    if len(clean_tags) > MAX_TAGS or any(len(t) > MAX_TAG_CHARS for t in clean_tags):
+        raise ValueError(f"at most {MAX_TAGS} tags of up to {MAX_TAG_CHARS} characters each")
+    meta = meta or {}
+    if len(json.dumps(meta, default=str)) > MAX_META_CHARS:
+        raise ValueError(f"meta must serialize to at most {MAX_META_CHARS} characters")
+    superseded_ids = set(supersedes)
+    if len(superseded_ids) > MAX_SUPERSEDES:
+        raise ValueError(f"a memory can supersede at most {MAX_SUPERSEDES} others")
 
     [embedding] = get_embedder().embed([content])
     memory = Memory(
@@ -68,14 +92,13 @@ def save_memory(
         status=status,
         content=content,
         source=source,
-        tags=sorted({t.strip().lower() for t in tags if t.strip()}),
-        meta=meta or {},
+        tags=clean_tags,
+        meta=meta,
         embedding=embedding,
     )
     db.add(memory)
     db.flush()
 
-    superseded_ids = set(supersedes)
     for old_id in superseded_ids:
         _mark_superseded(db, old_id, memory)
 
@@ -177,6 +200,9 @@ def search(
     and proposed memories are down-weighted relative to verified ones.
     """
     project = _clean_project(project)
+    if len(query) > MAX_QUERY_CHARS:
+        raise ValueError(f"query must be at most {MAX_QUERY_CHARS} characters")
+    limit = max(1, min(limit, 100))
     pool = max(limit * 4, 20)
     base = select(Memory).where(Memory.project == project)
     if not include_superseded:
@@ -371,4 +397,6 @@ def _clean_project(project: str) -> str:
     project = project.strip().lower()
     if not project:
         raise ValueError("project must not be empty")
+    if len(project) > MAX_PROJECT_CHARS:
+        raise ValueError(f"project must be at most {MAX_PROJECT_CHARS} characters")
     return project

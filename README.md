@@ -69,6 +69,23 @@ The app port is bound to `127.0.0.1` only; the public entry point is Caddy on 44
 The server refuses to start without `MEMVAULT_API_TOKEN`. A 2 GB VPS is plenty when
 embeddings come from an API or the hash provider.
 
+## Backups
+
+All data lives in the `pgdata` volume. Take a nightly dump (e.g. from cron) and copy it off the server:
+
+```bash
+docker compose exec -T db pg_dump -U memvault -Fc memvault > memvault-$(date +%F).dump
+```
+
+Restore into a fresh stack with:
+
+```bash
+docker compose exec -T db pg_restore -U memvault -d memvault --clean --if-exists < memvault-YYYY-MM-DD.dump
+```
+
+`/health` returns 503 when the database is unreachable, so the Docker healthcheck and any
+uptime monitor will notice an outage.
+
 ## Connect your AI clients
 
 Every request needs `Authorization: Bearer <MEMVAULT_API_TOKEN>`.

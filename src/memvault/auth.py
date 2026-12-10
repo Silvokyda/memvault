@@ -15,7 +15,10 @@ def token_is_valid(authorization: str | None) -> bool:
     if not settings.api_token or not authorization:
         return False
     scheme, _, token = authorization.partition(" ")
-    return scheme.lower() == "bearer" and hmac.compare_digest(token, settings.api_token)
+    # Compare bytes: compare_digest raises TypeError on non-ASCII str input.
+    return scheme.lower() == "bearer" and hmac.compare_digest(
+        token.strip().encode(), settings.api_token.encode()
+    )
 
 
 def require_token(authorization: str | None = Header(default=None)) -> None:
@@ -37,7 +40,7 @@ class BearerAuthMiddleware:
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "http":
             headers = dict(scope.get("headers") or [])
-            auth = headers.get(b"authorization", b"").decode() or None
+            auth = headers.get(b"authorization", b"").decode("latin-1") or None
             if not token_is_valid(auth):
                 await send(
                     {

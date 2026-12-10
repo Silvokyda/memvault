@@ -38,15 +38,23 @@ def create_memory(body: MemoryCreate, db: Session = Depends(get_db)):
 @router.get("/memories/search", response_model=list[MemoryOut])
 def search_memories(
     project: str,
-    q: str = Query(min_length=1),
+    q: str = Query(min_length=1, max_length=service.MAX_QUERY_CHARS),
     limit: int = Query(10, ge=1, le=100),
     mode: Literal["hybrid", "vector", "keyword"] = "hybrid",
     include_superseded: bool = False,
     db: Session = Depends(get_db),
 ):
-    results = service.search(
-        db, project=project, query=q, limit=limit, mode=mode, include_superseded=include_superseded
-    )
+    try:
+        results = service.search(
+            db,
+            project=project,
+            query=q,
+            limit=limit,
+            mode=mode,
+            include_superseded=include_superseded,
+        )
+    except ValueError as exc:
+        raise _handle(exc) from exc
     return [r.to_dict() for r in results]
 
 
@@ -74,11 +82,14 @@ def projects(db: Session = Depends(get_db)):
 @router.get("/projects/{project}/context", response_model=ContextOut)
 def context(
     project: str,
-    q: str | None = None,
+    q: str | None = Query(None, max_length=service.MAX_QUERY_CHARS),
     token_budget: int | None = Query(None, ge=100, le=32000),
     db: Session = Depends(get_db),
 ):
-    text = service.compile_context(db, project=project, query=q, token_budget=token_budget)
+    try:
+        text = service.compile_context(db, project=project, query=q, token_budget=token_budget)
+    except ValueError as exc:
+        raise _handle(exc) from exc
     return {"project": project.strip().lower(), "context": text}
 
 
