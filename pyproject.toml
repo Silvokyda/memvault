@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "memvault"
-version = "0.2.0"
+version = "0.3.0"
 description = "Self-hosted, model-agnostic AI memory with status-aware retrieval, exposed over MCP and REST."
 readme = "README.md"
 license = "Apache-2.0"

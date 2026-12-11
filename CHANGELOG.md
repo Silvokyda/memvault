@@ -3,7 +3,7 @@
 All notable changes are listed here. memvault follows [semantic versioning](https://semver.org);
 until 1.0, minor versions may include breaking changes, which are called out below.
 
-## [Unreleased]
+## [0.3.0] - 2026-12-11
 
 ### Added
 - `DELETE /api/memories/{id}` permanently deletes a memory. Memories it had superseded stay
