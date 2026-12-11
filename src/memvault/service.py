@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
 
-from sqlalchemy import Text, cast, func, select
+from sqlalchemy import Text, cast, delete, func, select
 from sqlalchemy.orm import Session
 
 from memvault.config import get_settings
@@ -113,6 +113,31 @@ def set_status(
     db.flush()
     db.refresh(memory)
     return memory
+
+
+def delete_memory(db: Session, memory_id: int) -> dict:
+    """Permanently delete one memory.
+
+    Memories it had superseded stay superseded (history) and lose their link; their ids
+    are returned so the caller can restore one deliberately with set_status.
+    """
+    memory = _get(db, memory_id)
+    replaced = list(
+        db.scalars(
+            select(Memory.id).where(Memory.superseded_by_id == memory_id).order_by(Memory.id)
+        )
+    )
+    db.delete(memory)
+    db.flush()
+    return {"deleted": memory_id, "previously_superseded": replaced}
+
+
+def delete_project(db: Session, project: str) -> int:
+    """Permanently delete every memory in a project. Returns how many were deleted."""
+    project = _clean_project(project)
+    result = db.execute(delete(Memory).where(Memory.project == project))
+    db.flush()
+    return result.rowcount or 0
 
 
 def checkpoint(

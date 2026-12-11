@@ -236,7 +236,9 @@ supersede when things change, checkpoint before ending).
 | `GET` | `/api/memories/search?project=&q=` | hybrid search (`mode=hybrid\|vector\|keyword`) |
 | `GET` | `/api/memories/{id}` | read |
 | `PATCH` | `/api/memories/{id}/status` | change status |
+| `DELETE` | `/api/memories/{id}` | delete permanently (prefer superseding to keep history) |
 | `GET` | `/api/projects` | list projects |
+| `DELETE` | `/api/projects/{project}?confirm={project}` | delete all of a project's memories |
 | `GET` | `/api/projects/{project}/context` | compiled context |
 | `POST` | `/api/projects/{project}/checkpoint` | create checkpoint |
 | `GET` | `/api/export?project=` | JSON export |

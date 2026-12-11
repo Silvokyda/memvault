@@ -3,6 +3,14 @@
 All notable changes are listed here. memvault follows [semantic versioning](https://semver.org);
 until 1.0, minor versions may include breaking changes, which are called out below.
 
+## [Unreleased]
+
+### Added
+- `DELETE /api/memories/{id}` permanently deletes a memory. Memories it had superseded stay
+  history; their ids are returned so one can be restored deliberately.
+- `DELETE /api/projects/{project}?confirm={project}` deletes all of a project's memories.
+  Deletion is REST-only: models are expected to supersede, not delete.
+
 ## [0.2.0] - 2026-12-10
 
 ### Added

@@ -82,3 +82,13 @@ class ImportResult(BaseModel):
     imported: int
     skipped_duplicates: int
     id_map: dict[str, int]
+
+
+class DeleteResult(BaseModel):
+    deleted: int
+    previously_superseded: list[int]
+
+
+class ProjectDeleteResult(BaseModel):
+    project: str
+    deleted: int

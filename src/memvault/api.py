@@ -11,10 +11,12 @@ from memvault.db import get_db
 from memvault.schemas import (
     CheckpointCreate,
     ContextOut,
+    DeleteResult,
     ImportRequest,
     ImportResult,
     MemoryCreate,
     MemoryOut,
+    ProjectDeleteResult,
     SaveResult,
     StatusUpdate,
 )
@@ -76,9 +78,42 @@ def update_status(memory_id: int, body: StatusUpdate, db: Session = Depends(get_
         raise _handle(exc) from exc
 
 
+@router.delete("/memories/{memory_id}", response_model=DeleteResult)
+def delete_memory(memory_id: int, db: Session = Depends(get_db)):
+    """Permanently delete a memory.
+
+    To record that something stopped being true, supersede it instead: that keeps history.
+    Memories this one had superseded stay superseded; their ids are returned so you can
+    restore one with PATCH /memories/{id}/status.
+    """
+    try:
+        return service.delete_memory(db, memory_id)
+    except service.NotFoundError as exc:
+        raise _handle(exc) from exc
+
+
 @router.get("/projects")
 def projects(db: Session = Depends(get_db)):
     return service.list_projects(db)
+
+
+@router.delete("/projects/{project}", response_model=ProjectDeleteResult)
+def delete_project(
+    project: str,
+    confirm: str = Query(description="Repeat the project name to confirm"),
+    db: Session = Depends(get_db),
+):
+    """Permanently delete every memory in a project. Export it first if unsure."""
+    name = project.strip().lower()
+    if confirm.strip().lower() != name:
+        raise HTTPException(status_code=422, detail="confirm must equal the project name")
+    try:
+        deleted = service.delete_project(db, name)
+    except ValueError as exc:
+        raise _handle(exc) from exc
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"project {name} has no memories")
+    return {"project": name, "deleted": deleted}
 
 
 @router.get("/projects/{project}/context", response_model=ContextOut)
