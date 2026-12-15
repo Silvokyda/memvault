@@ -481,7 +481,7 @@ function Configuration() {
       row('POSTGRES_PASSWORD', '', 'Password for the bundled database.'),
       row('COMPOSE_PROFILES', 'db', <>{c('db')} starts bundled PostgreSQL; {c('tls')} starts Caddy with automatic HTTPS.</>),
       row('MEMVAULT_DOMAIN', '', <>Public hostname for the {c('tls')} profile.</>),
-      row('MEMVAULT_VERSION', 'latest', 'Image tag. Pin it, for example 0.4.0, to upgrade deliberately.'),
+      row('MEMVAULT_VERSION', 'latest', 'Image tag. Pin it, for example 0.5.0, to upgrade deliberately.'),
     ]} />
   </>
 }
@@ -499,7 +499,7 @@ POSTGRES_PASSWORD=...
 COMPOSE_PROFILES=db,tls
 MEMVAULT_DOMAIN=memory.example.com
 MEMVAULT_ALLOWED_HOSTS=localhost,localhost:*,memory.example.com
-MEMVAULT_VERSION=0.4.0`}</Code>
+MEMVAULT_VERSION=0.5.0`}</Code>
       </Step>
       <Step title="Start">
         <Code>{'docker compose up -d'}</Code>
