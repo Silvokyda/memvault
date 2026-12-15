@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import AwareDatetime
 from sqlalchemy.orm import Session
 
-from memvault import __version__, service
+from memvault import __version__, oauth, service
 from memvault.auth import require_token
 from memvault.config import get_settings
 from memvault.db import get_db
@@ -81,7 +81,21 @@ def system_information():
         "context_token_budget": settings.context_token_budget,
         "proposed_weight": settings.proposed_weight,
         "conflict_threshold": settings.effective_conflict_threshold,
+        "oauth_enabled": oauth.enabled(),
     }
+
+
+@router.get("/oauth/clients")
+def oauth_clients(db: Session = Depends(get_db)):
+    """Apps connected through OAuth, such as ChatGPT."""
+    return oauth.list_clients(db)
+
+
+@router.delete("/oauth/clients/{client_id}", status_code=204)
+def disconnect_oauth_client(client_id: str, db: Session = Depends(get_db)):
+    """Disconnect an app: its tokens stop working immediately."""
+    if not oauth.revoke_client(db, client_id):
+        raise HTTPException(404, "Client not found")
 
 
 @router.get("/overview", response_model=Overview)

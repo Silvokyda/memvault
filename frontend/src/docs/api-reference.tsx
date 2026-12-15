@@ -34,6 +34,8 @@ const groups: { title: string; description: string; keys: string[] }[] = [
     'post /api/projects/{project}/checkpoint', 'delete /api/projects/{project}'] },
   { title: 'Import and export', description: 'Move memories between instances as JSON.', keys: ['get /api/export', 'post /api/import'] },
   { title: 'Instance', description: 'Instance configuration and dashboard data.', keys: ['get /api/system', 'get /api/overview'] },
+  { title: 'Connected apps', description: 'Apps that connected through OAuth, such as ChatGPT. Sign-in itself happens on /oauth/authorize, outside the REST API.', keys: [
+    'get /api/oauth/clients', 'delete /api/oauth/clients/{client_id}'] },
 ]
 
 const aliases: Record<string, string> = {
@@ -57,6 +59,8 @@ const copy: Record<string, [string, string?]> = {
   'get /api/export': ['Export memories', 'Returns every memory, or one project\'s memories, in the format `POST /api/import` accepts.'],
   'post /api/import': ['Import memories'],
   'get /api/system': ['Get instance information', 'Version, authentication mode and retrieval settings. Never includes secrets.'],
+  'get /api/oauth/clients': ['List connected apps', 'Apps that have completed OAuth sign-in, with the hosts they return to, when they were last used and whether they still hold a valid refresh token.'],
+  'delete /api/oauth/clients/{client_id}': ['Disconnect an app', 'Deletes the app and every token it holds. Its access stops immediately.'],
   'get /api/overview': ['Get overview', 'Instance-wide counts, recent memories, the review queue, recent checkpoints and project activity.'],
 }
 

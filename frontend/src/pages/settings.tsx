@@ -2,6 +2,7 @@ import { ArrowRight, ExternalLink, Monitor, Moon, Sun } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Field, PageTitle, Section } from '@/components/common'
+import { ConnectedApps } from '@/components/connected-apps'
 import { Button } from '@/components/ui/button'
 import { modes, type Mode } from '@/lib/api'
 import { themes, type Theme } from '@/lib/appearance'
@@ -66,6 +67,7 @@ export default function Settings({ theme, setTheme }: { theme: Theme; setTheme: 
         </dl>
         <p className="section-footnote">Changing the embedding provider or dimensions requires exporting, creating a database with the new configuration, and re-importing the memories.</p>
       </Section>
+      <ConnectedApps />
       <Section title="Access and backups">
         <div className="section-body form-stack">
           <p>{instance.authentication_required ? 'The instance token grants full access. The browser keeps it in memory for the current tab session.' :

@@ -3,6 +3,26 @@
 All notable changes are listed here. memvault follows [semantic versioning](https://semver.org);
 until 1.0, minor versions may include breaking changes, which are called out below.
 
+## [Unreleased]
+
+### Added
+
+- OAuth sign-in for hosted MCP clients that cannot send a bearer token, such as ChatGPT:
+  protected-resource and authorization-server metadata, dynamic client registration, the
+  authorization-code flow with PKCE and rotating refresh tokens. Approving an app requires the
+  API token. OAuth tokens work on `/mcp` only. New settings: `MEMVAULT_OAUTH_ENABLED`,
+  `MEMVAULT_PUBLIC_URL` and `MEMVAULT_OAUTH_REDIRECT_HOSTS`.
+- `list_projects` MCP tool, so a model can find the right project name on its own.
+- Connected apps in Settings, with disconnect, and `GET`/`DELETE /api/oauth/clients`.
+- ChatGPT setup on the AI Connections page, including instructions for ChatGPT Projects.
+
+### Changed
+
+- `/mcp` 401 responses now include `WWW-Authenticate: Bearer resource_metadata=...` when OAuth
+  is enabled, so clients can discover the authorization server.
+- Database migration `0002` adds the `oauth_clients` and `oauth_grants` tables. It runs
+  automatically on start.
+
 ## [0.5.0] - 2026-12-15
 
 ### Added

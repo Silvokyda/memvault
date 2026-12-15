@@ -17,6 +17,7 @@ from memvault.auth import BearerAuthMiddleware
 from memvault.config import get_settings
 from memvault.db import get_engine
 from memvault.mcp_server import mcp
+from memvault.oauth import router as oauth_router
 from memvault.web import RestProtection, mount_frontend
 
 logger = logging.getLogger("memvault")
@@ -60,6 +61,7 @@ def create_app(frontend_dir: Path | None = None) -> FastAPI:
         docs_url="/docs/swagger" if has_frontend else "/docs",
     )
     app.include_router(router)
+    app.include_router(oauth_router)
 
     @app.exception_handler(httpx.HTTPError)
     async def embedding_provider_error(_: Request, exc: httpx.HTTPError):

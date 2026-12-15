@@ -7,8 +7,17 @@ import { checkMcp, shellQuote, validMcpUrl } from '@/lib/mcp'
 import { useSession } from '@/lib/session'
 
 const clients = [
-  ['claude', 'Claude Code'], ['cursor', 'Cursor'], ['generic', 'Generic MCP client'], ['stdio', 'Local stdio'],
+  ['claude', 'Claude Code'], ['cursor', 'Cursor'], ['chatgpt', 'ChatGPT'], ['generic', 'Generic MCP client'], ['stdio', 'Local stdio'],
 ] as const
+
+const projectInstructions = (project: string) => [
+  `Use the MemVault connector as long-term memory for the project "${project}".`,
+  `At the start of each chat, call get_context with project "${project}" and read it before answering.`,
+  'Save durable facts, decisions (with the reason), preferences and tasks with save_memory. Use status "proposed" for plans that have not happened yet.',
+  'When something changes, save the new memory and pass the ids it replaces in supersedes.',
+  'Before a long chat ends, call checkpoint with the goal, what was done, next steps, decisions and open questions.',
+  'Never save secrets or passwords.',
+].join('\n')
 type Client = typeof clients[number][0]
 
 export default function Connections() {
@@ -20,13 +29,15 @@ export default function Connections() {
   const [reveal, setReveal] = useState(false)
   const [verified, setVerified] = useState(false)
   const test = useMutation({ mutationFn: () => checkMcp(token) })
+  const [project, setProject] = useState('my-project')
   const auth = instance.authentication_required
   const url = validMcpUrl(endpoint.trim())
   const headers = auth ? { Authorization: 'Bearer YOUR_INSTANCE_TOKEN' } : undefined
   const snippet = client === 'claude' ? url && (
     `claude mcp add --transport http memvault ${shellQuote(url)}` +
     (auth ? ' --header "Authorization: Bearer $MEMVAULT_API_TOKEN"' : '')
-  ) : client === 'cursor' ? url && JSON.stringify({ mcpServers: { memvault: { url, headers } } }, null, 2) :
+  ) : client === 'chatgpt' ? url && ['Name: MemVault', `MCP server URL: ${url}`, 'Authentication: OAuth'].join('\n')
+    : client === 'cursor' ? url && JSON.stringify({ mcpServers: { memvault: { url, headers } } }, null, 2) :
     client === 'generic' ? url && [
       'Transport: Streamable HTTP', `Endpoint: ${url}`,
       ...(auth ? ['Authorization: Bearer YOUR_INSTANCE_TOKEN'] : []),
@@ -60,6 +71,8 @@ export default function Connections() {
                   <Button size="small" variant="ghost" onClick={() => { setEndpoint(localEndpoint); setVerified(false) }}>Use this instance</Button>
                 </div>}
               </Field>
+              {client === 'chatgpt' && !instance.oauth_enabled && <p className="notice text-danger" role="alert">
+                OAuth is turned off on this instance{auth ? '' : ' because authentication is disabled'}. ChatGPT can only connect with OAuth. Set <code>MEMVAULT_OAUTH_ENABLED=true</code> and restart MemVault.</p>}
               {auth && <div className="secret-row">
                 <Field label="Instance API token">{(id) => <input id={id} readOnly type={reveal ? 'text' : 'password'}
                   autoComplete="off" value={reveal ? token : '••••••••••••••••'} />}</Field>
@@ -80,6 +93,13 @@ export default function Connections() {
                 <li>Merge the <code>memvault</code> entry into <code>mcpServers</code>{auth ? ' and replace YOUR_INSTANCE_TOKEN with the instance token' : ''}. Keep token-bearing files out of version control.</li>
                 <li>Reload MCP in Cursor settings and call <code>get_context</code> in Agent chat.</li>
               </>}
+              {client === 'chatgpt' && <>
+                <li>In ChatGPT, open <strong>Settings</strong> and turn on <strong>Developer mode</strong>. It sits under Apps (or Connectors) in the advanced settings; your plan must include it.</li>
+                <li>Create a connector with the values below. Choose <strong>OAuth</strong> as the authentication.</li>
+                <li>ChatGPT opens a MemVault sign-in page{auth ? '. Paste the instance API token there and choose Connect. The token stays on this instance; ChatGPT only receives a short-lived access token' : ''}.</li>
+                <li>In a chat, turn on MemVault from the tools menu, then ask ChatGPT to list your MemVault projects.</li>
+                <li>For each ChatGPT Project, paste the project instructions below into its instructions, so ChatGPT loads and saves memory without being asked.</li>
+              </>}
               {client === 'generic' && <>
                 <li>Choose <strong>Streamable HTTP</strong> in your client and enter the endpoint.</li>
                 <li>{auth ? <>Send the <code>Authorization</code> header on every request, including initialization and tool calls.</> : 'This instance has authentication disabled.'}</li>
@@ -92,9 +112,18 @@ export default function Connections() {
               </>}
             </ol>
             <div className="snippet">
-              <div className="spread"><span><Terminal size={15} /> {client === 'claude' ? 'Shell command' : 'Configuration'}</span><CopyButton value={snippet ?? ''} label="Copy configuration" /></div>
+              <div className="spread"><span><Terminal size={15} /> {client === 'claude' ? 'Shell command' : client === 'chatgpt' ? 'Connector settings' : 'Configuration'}</span><CopyButton value={snippet ?? ''} label="Copy configuration" /></div>
               <pre className="code-block">{snippet ?? 'Enter a valid endpoint to generate the configuration.'}</pre>
             </div>
+            {client === 'chatgpt' && <>
+              <Field label="MemVault project for a ChatGPT Project" hint="Use an existing project name so ChatGPT and your other tools share the same memory.">
+                {(id, hint) => <input id={id} value={project} aria-describedby={hint} spellCheck={false} onChange={(event) => setProject(event.target.value)} />}
+              </Field>
+              <div className="snippet">
+                <div className="spread"><span><Terminal size={15} /> Project instructions</span><CopyButton value={projectInstructions(project.trim() || 'my-project')} label="Copy instructions" /></div>
+                <pre className="code-block">{projectInstructions(project.trim() || 'my-project')}</pre>
+              </div>
+            </>}
           </div>
         </Section>
         {client !== 'stdio' && <Section title="Test this instance">
@@ -115,7 +144,7 @@ export default function Connections() {
               <ul className="instructions">
                 <li>For HTTP 401, confirm the Bearer header and the instance token.</li>
                 <li>For host rejection, set <code>MEMVAULT_ALLOWED_HOSTS</code> to include the client-facing hostname and preserve the Host header at your reverse proxy.</li>
-                <li>OAuth-only hosted clients require an OAuth-capable gateway or another client. MemVault’s HTTP endpoint uses a static bearer token.</li>
+                <li>Hosted clients such as ChatGPT sign in with OAuth. If ChatGPT reports that the redirect is not allowed, add its host to <code>MEMVAULT_OAUTH_REDIRECT_HOSTS</code>. If the sign-in page shows the wrong address, set <code>MEMVAULT_PUBLIC_URL</code>.</li>
                 <li>For stdio startup errors, check the executable path, database access and matching embedding configuration on the client machine.</li>
               </ul>
             </details>

@@ -304,7 +304,7 @@ function Retrieval() {
 function Clients() {
   const token = 'Authorization: Bearer $MEMVAULT_API_TOKEN'
   return <>
-    <p className="doc-lead">MemVault speaks the Model Context Protocol over Streamable HTTP at {c('/mcp')}. Any client that can send a bearer header can connect.</p>
+    <p className="doc-lead">MemVault speaks the Model Context Protocol over Streamable HTTP at {c('/mcp')}. Clients connect with the bearer token, or, like ChatGPT, through OAuth.</p>
     <Callout>The web app's <strong>AI Connections</strong> page generates these snippets with this instance's address filled in.</Callout>
     <H2>Claude Code</H2>
     <Code>{`
@@ -326,10 +326,27 @@ claude mcp add --transport http memvault ${origin}/mcp \\
     }
   }
 }`}</Code>
+    <H2>ChatGPT</H2>
+    <p>ChatGPT connects to remote MCP servers only through OAuth, so it never holds your API token. You approve it once on a MemVault sign-in page, and ChatGPT receives a one-hour access token that it refreshes on its own.</p>
+    <Steps>
+      <Step title="Turn on Developer mode">In ChatGPT, open Settings and turn on Developer mode. It sits under Apps (or Connectors) in the advanced settings. Your ChatGPT plan must include it.</Step>
+      <Step title="Create the connector">Name it MemVault, set the MCP server URL to {c(`${origin}/mcp`)} and choose OAuth as the authentication.</Step>
+      <Step title="Approve it on MemVault">ChatGPT opens this instance's sign-in page. Paste the API token and choose Connect. The token is checked by MemVault and never reaches ChatGPT.</Step>
+      <Step title="Use it in a chat">Turn on MemVault from the tools menu and ask ChatGPT to list your MemVault projects.</Step>
+    </Steps>
+    <H3>Keep ChatGPT Projects in sync</H3>
+    <p>ChatGPT only calls MemVault when it decides to. To make it load and save memory on its own, paste instructions like these into a ChatGPT Project, naming the MemVault project it belongs to. The AI Connections page in the web app fills them in for you.</p>
+    <Code lang="text">{`
+Use the MemVault connector as long-term memory for the project "my-app".
+At the start of each chat, call get_context with project "my-app" and read it before answering.
+Save durable facts, decisions (with the reason), preferences and tasks with save_memory.
+When something changes, save the new memory and pass the ids it replaces in supersedes.
+Before a long chat ends, call checkpoint with the goal, done, next steps and open questions.`}</Code>
+    <p>Without a project named, ChatGPT can call {c('list_projects')} and pick the one that matches the conversation. Connected apps are listed in the web app under <strong>Settings</strong>, where you can disconnect them.</p>
     <H2>Other MCP clients</H2>
     <p>Use the Streamable HTTP transport, the URL {c(`${origin}/mcp`)} and the header {c('Authorization: Bearer YOUR_TOKEN')}.
       {' '}{c('/mcp')} and {c('/mcp/')} behave the same.</p>
-    <Callout tone="warning" title="Hosted chat apps">Some hosted clients only support OAuth for remote MCP servers and cannot send a static bearer token. OAuth support is on the roadmap.</Callout>
+    <p>Clients that only support OAuth, such as claude.ai connectors, follow the same flow as ChatGPT: they discover the authorization server from {c('/mcp')}'s 401 response, register themselves and send you to the sign-in page. Their redirect host must be listed in {c('MEMVAULT_OAUTH_REDIRECT_HOSTS')}.</p>
     <H2>Local stdio</H2>
     <p>For clients that launch MCP servers as a command, install the package and run {c('memvault-mcp')}. It talks to the
       database directly, so it needs a database URL rather than the API token.</p>
@@ -347,8 +364,10 @@ claude mcp add --transport http memvault ${origin}/mcp \\
 
 function Mcp() {
   return <>
-    <p className="doc-lead">The MCP server exposes five tools and two prompts. It also sends instructions telling the model to read context first, save decisions, supersede what changed and checkpoint before ending.</p>
+    <p className="doc-lead">The MCP server exposes six tools and two prompts. It also sends instructions telling the model to read context first, save decisions, supersede what changed and checkpoint before ending.</p>
     <H2>Tools</H2>
+    <H3>list_projects</H3>
+    <p>Lists every project with its memory count and last update, most recently active first. Models use it to find the right project name when the user has not given one.</p>
     <H3>get_context</H3>
     <p>Returns the compiled context for a project. Models should call it before starting work.</p>
     <Table head={['Argument', 'Type', 'Description']} rows={[
@@ -459,6 +478,12 @@ function Configuration() {
       row('MEMVAULT_ALLOWED_HOSTS', 'localhost,localhost:*,127.0.0.1,127.0.0.1:*', 'Host headers accepted by /mcp. Add your public domain.'),
       row('MEMVAULT_ALLOW_NO_AUTH', 'false', 'Disables authentication. Local development only.'),
     ]} />
+    <H2 id="oauth">OAuth for hosted clients</H2>
+    <Table head={['Variable', 'Default', 'Description']} rows={[
+      row('MEMVAULT_OAUTH_ENABLED', 'true', 'Lets OAuth-only clients such as ChatGPT connect. Approving one still requires the API token.'),
+      row('MEMVAULT_PUBLIC_URL', '', <>The public base URL, for example {c('https://memvault.example.com')}. Unset, it is taken from each request. Set it if the sign-in page or metadata show the wrong address.</>),
+      row('MEMVAULT_OAUTH_REDIRECT_HOSTS', 'chatgpt.com,chat.openai.com,claude.ai,claude.com', 'Hosts that OAuth clients may redirect back to. Loopback addresses are always allowed.'),
+    ]} />
     <H2 id="embeddings">Embeddings</H2>
     <Callout tone="warning">Choose before the first start. Changing provider or dimension later means exporting, recreating the database and importing again.</Callout>
     <Table head={['Variable', 'Default', 'Description']} rows={[
@@ -546,6 +571,14 @@ function Security() {
       <li>Every REST and MCP request needs the bearer token. The server refuses to start without one unless {c('MEMVAULT_ALLOW_NO_AUTH')} is set.</li>
       <li>Tokens are compared in constant time. Cookies and query-string tokens are never accepted, which rules out cross-site request forgery.</li>
       <li>The web app keeps the token in page memory only. Closing the tab signs you out.</li>
+    </ul>
+    <H3>OAuth</H3>
+    <ul>
+      <li>OAuth is an extra way to hold access, never a way in without the API token: approving an app on the sign-in page requires it.</li>
+      <li>Authorization codes last 10 minutes and work once, and PKCE with S256 is required. Access tokens last one hour; refresh tokens last 30 days and are replaced on every use.</li>
+      <li>Only SHA-256 hashes of codes and tokens are stored. OAuth tokens work on {c('/mcp')} only, not on the REST API.</li>
+      <li>Clients may only redirect to hosts in {c('MEMVAULT_OAUTH_REDIRECT_HOSTS')}, so a registration cannot send codes to an arbitrary site.</li>
+      <li>Disconnect an app in Settings to revoke it at once. Rotating {c('MEMVAULT_API_TOKEN')} signs out every app.</li>
     </ul>
     <H2>Network</H2>
     <ul>

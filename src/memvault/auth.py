@@ -2,6 +2,7 @@
 
 import hmac
 
+import anyio
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -39,7 +40,10 @@ def require_token(
 
 
 class BearerAuthMiddleware:
-    """ASGI middleware protecting the mounted MCP app."""
+    """ASGI middleware protecting the mounted MCP app.
+
+    Accepts the static API token or an OAuth access token issued by memvault.oauth.
+    """
 
     def __init__(self, app: ASGIApp):
         self.app = app
@@ -48,22 +52,22 @@ class BearerAuthMiddleware:
         if scope["type"] == "http":
             headers = dict(scope.get("headers") or [])
             auth = headers.get(b"authorization", b"").decode("latin-1") or None
-            if not token_is_valid(auth):
-                await send(
-                    {
-                        "type": "http.response.start",
-                        "status": 401,
-                        "headers": [
-                            (b"content-type", b"application/json"),
-                            (b"www-authenticate", b"Bearer"),
-                        ],
-                    }
-                )
-                await send(
-                    {
-                        "type": "http.response.body",
-                        "body": b'{"detail":"Missing or invalid bearer token"}',
-                    }
-                )
+            if not token_is_valid(auth) and not await _oauth_token_is_valid(auth):
+                from memvault.oauth import unauthorized_mcp_response
+
+                await unauthorized_mcp_response(scope)(scope, receive, send)
                 return
         await self.app(scope, receive, send)
+
+
+async def _oauth_token_is_valid(authorization: str | None) -> bool:
+    if not authorization:
+        return False
+    scheme, _, token = authorization.partition(" ")
+    if scheme.lower() != "bearer" or not token.strip():
+        return False
+    from memvault import oauth
+
+    if not oauth.enabled():
+        return False
+    return await anyio.to_thread.run_sync(oauth.access_token_is_valid, token.strip())

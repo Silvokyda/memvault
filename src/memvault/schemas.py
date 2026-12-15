@@ -103,6 +103,7 @@ class InstanceInfo(BaseModel):
     context_token_budget: int
     proposed_weight: float
     conflict_threshold: float
+    oauth_enabled: bool
 
 
 class ImportMemory(BaseModel):

@@ -50,6 +50,16 @@ export interface Instance {
   context_token_budget: number
   proposed_weight: number
   conflict_threshold: number
+  oauth_enabled?: boolean
+}
+
+export interface ConnectedApp {
+  id: string
+  name: string
+  redirect_hosts: string[]
+  created_at: string
+  last_used_at: string | null
+  connected: boolean
 }
 
 export interface Health {
@@ -109,6 +119,7 @@ export async function request<T>(path: string, token: string, init?: RequestOpti
     }
     throw new ApiError(response.status, message)
   }
+  if (response.status === 204) return undefined as T
   return responseType === 'blob' ? await response.blob() as T : response.json()
 }
 
