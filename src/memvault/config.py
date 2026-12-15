@@ -22,6 +22,16 @@ class Settings(BaseSettings):
         default_factory=lambda: ["localhost", "localhost:*", "127.0.0.1", "127.0.0.1:*"]
     )
 
+    # OAuth for hosted MCP clients that cannot send a static bearer token (e.g. ChatGPT).
+    # Signing in requires MEMVAULT_API_TOKEN, so OAuth adds no other way in.
+    oauth_enabled: bool = True
+    # Public base URL, e.g. https://memvault.example.com. Unset = derived from each request.
+    public_url: str = ""
+    # Hosts OAuth clients may redirect to (https only, plus http on loopback addresses).
+    oauth_redirect_hosts: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: ["chatgpt.com", "chat.openai.com", "claude.ai", "claude.com"]
+    )
+
     # Embeddings. Changing provider or dimension after data exists requires re-embedding.
     embedding_provider: Literal["hash", "openai", "ollama"] = "hash"
     embedding_dim: int = 384
@@ -44,7 +54,7 @@ class Settings(BaseSettings):
             return self.conflict_threshold
         return 0.45 if self.embedding_provider == "hash" else 0.75
 
-    @field_validator("allowed_hosts", mode="before")
+    @field_validator("allowed_hosts", "oauth_redirect_hosts", mode="before")
     @classmethod
     def _split_hosts(cls, value):
         if isinstance(value, str):

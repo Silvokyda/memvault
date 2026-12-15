@@ -221,13 +221,24 @@ claude mcp add --transport http memvault https://memory.example.com/mcp \
 }
 ```
 
-> **Web chat apps:** some hosted clients only support OAuth for remote MCP servers and
-> can't send a static bearer token. OAuth support is on the roadmap.
+### ChatGPT and other OAuth-only clients
+
+ChatGPT can only connect to remote MCP servers through OAuth, so MemVault includes a small
+OAuth server. In ChatGPT, turn on Developer mode, create a connector with the URL
+`https://memory.example.com/mcp` and OAuth authentication, then approve it on the MemVault
+sign-in page with your API token. ChatGPT gets a one-hour access token and never sees the API
+token. Connected apps are listed, and can be disconnected, in the web app's Settings.
+
+To keep ChatGPT Projects in sync, add instructions to each Project naming its MemVault project;
+the web app's **AI Connections → ChatGPT** page generates them. Allowed redirect hosts are set
+with `MEMVAULT_OAUTH_REDIRECT_HOSTS`, and `MEMVAULT_PUBLIC_URL` fixes the advertised address if
+your proxy hides it. See `/docs/clients` on your instance for the full guide.
 
 ## MCP tools
 
 | Tool | What it does |
 |---|---|
+| `list_projects()` | Every project with its memory count, most recent first |
 | `get_context(project, query?, token_budget?)` | Compiled context: checkpoint, current, proposed, history |
 | `save_memory(project, content, kind?, status?, tags?, supersedes?, source?)` | Store a memory; returns possible conflicts |
 | `search_memory(project, query, limit?, include_superseded?)` | Hybrid search |
@@ -301,7 +312,7 @@ for architecture, browser development and verification.
 
 ## Roadmap
 
-- [ ] OAuth for remote MCP (hosted web clients)
+- [x] OAuth for remote MCP (hosted web clients such as ChatGPT)
 - [ ] Automatic supersession: let a model judge conflicts on save
 - [ ] Run LongMemEval / LoCoMo-style benchmarks; measure cross-model handoff success
 - [ ] Per-project API keys and read-only tokens

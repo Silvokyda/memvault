@@ -55,8 +55,10 @@ The captured app uses sample records in a disposable MemVault database.
   list. Verify tool execution separately inside Claude Code, Cursor or your MCP client.
 
 Claude Code setup follows its [MCP configuration reference](https://code.claude.com/docs/en/mcp).
-Some hosted clients require an OAuth server. MemVault ships static bearer authentication for HTTP
-and a direct PostgreSQL connection for local stdio processes.
+Hosted clients such as ChatGPT connect through MemVault's OAuth server; the ChatGPT entry on the
+AI Connections page lists the steps and generates ChatGPT Project instructions. Settings lists
+connected apps and disconnects them. Other clients use the static bearer token over HTTP, or a
+direct PostgreSQL connection for local stdio processes.
 
 ## Deployment and upgrades
 

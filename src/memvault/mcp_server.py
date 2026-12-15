@@ -18,6 +18,9 @@ memvault is the user's long-term memory, shared across AI tools and models.
 
 How to use it:
 1. At the start of work on a project, call get_context(project) and read it before answering.
+   If the user has not named a project, call list_projects and pick the one that matches
+   what they are working on; ask if none clearly does. Reuse an existing project name
+   rather than inventing a near-duplicate.
 2. Save durable information with save_memory: facts, decisions (with the reason),
    preferences and tasks. Do not save chit-chat or secrets.
 3. Use status honestly: 'verified' for things that are confirmed true now, 'proposed'
@@ -39,6 +42,16 @@ async def _run(fn, *args, **kwargs):
             return fn(db, *args, **kwargs)
 
     return await anyio.to_thread.run_sync(call)
+
+
+@mcp.tool()
+async def list_projects() -> list[dict]:
+    """List every project in memvault, most recently active first.
+
+    Each entry has the project name, how many memories it holds and when it was last
+    updated. Use it to find the right project name before calling get_context.
+    """
+    return await _run(service.list_projects)
 
 
 @mcp.tool()

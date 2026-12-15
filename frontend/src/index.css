@@ -394,6 +394,12 @@ th { font-weight: 550; font-size: 12.5px; color: var(--muted); background: var(-
 th, td { padding: 10px 14px; border-top: 1px solid var(--line); overflow-wrap: anywhere; vertical-align: middle; }
 thead th { height: 40px; }
 .section > table thead th, .section-table thead th { border-top: 0; }
+.connected-apps { list-style: none; margin: 0; padding: 0; }
+.connected-apps li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px; border-top: 1px solid var(--line); }
+.connected-apps li:first-child { border-top: 0; }
+.connected-app-text { display: grid; gap: 2px; min-width: 0; }
+.connected-app-text strong { font-weight: 560; overflow-wrap: anywhere; }
+.connected-app-text span { font-size: 13px; overflow-wrap: anywhere; }
 
 /* memory explorer */
 .explorer-toolbar { padding: 12px; margin-bottom: 16px; display: grid; gap: 10px; }

@@ -9,7 +9,14 @@ from tests.conftest import TEST_TOKEN, requires_db
 
 pytestmark = requires_db
 
-EXPECTED_TOOLS = {"get_context", "save_memory", "search_memory", "checkpoint", "set_memory_status"}
+EXPECTED_TOOLS = {
+    "list_projects",
+    "get_context",
+    "save_memory",
+    "search_memory",
+    "checkpoint",
+    "set_memory_status",
+}
 
 
 def _connect():
