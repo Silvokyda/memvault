@@ -20,6 +20,7 @@ const Playground = lazy(() => import('./pages/playground'))
 const Transfer = lazy(() => import('./pages/transfer'))
 const Health = lazy(() => import('./pages/health'))
 const Settings = lazy(() => import('./pages/settings'))
+const Docs = lazy(() => import('./docs'))
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: {
@@ -45,24 +46,30 @@ function App() {
   const appearance = useAppearance()
   return <QueryClientProvider client={queryClient}>
     <BrowserRouter>
-      <SessionGate>
-        <Shell>
-          <RouteErrorBoundary><Suspense fallback={<Loading />}>
-            <Routes>
-              <Route path="/" element={<Overview />} />
-              <Route path="/memories" element={<Memories />} />
-              <Route path="/projects" element={<Projects />} />
-              <Route path="/checkpoints" element={<Checkpoints />} />
-              <Route path="/connections" element={<Connections />} />
-              <Route path="/playground" element={<Playground />} />
-              <Route path="/transfer" element={<Transfer />} />
-              <Route path="/health-status" element={<Health />} />
-              <Route path="/settings" element={<Settings {...appearance} />} />
-              <Route path="*" element={<Empty title="Page not found" action={<Button asChild><Link to="/">Back to overview</Link></Button>} />} />
-            </Routes>
-          </Suspense></RouteErrorBoundary>
-        </Shell>
-      </SessionGate>
+      <Routes>
+        {/* Documentation is public: it describes the software, never instance data. */}
+        <Route path="/docs/*" element={<RouteErrorBoundary><Suspense fallback={<Loading />}><Docs {...appearance} /></Suspense></RouteErrorBoundary>} />
+        <Route path="*" element={
+          <SessionGate>
+            <Shell>
+              <RouteErrorBoundary><Suspense fallback={<Loading />}>
+                <Routes>
+                  <Route path="/" element={<Overview />} />
+                  <Route path="/memories" element={<Memories />} />
+                  <Route path="/projects" element={<Projects />} />
+                  <Route path="/checkpoints" element={<Checkpoints />} />
+                  <Route path="/connections" element={<Connections />} />
+                  <Route path="/playground" element={<Playground />} />
+                  <Route path="/transfer" element={<Transfer />} />
+                  <Route path="/health-status" element={<Health />} />
+                  <Route path="/settings" element={<Settings {...appearance} />} />
+                  <Route path="*" element={<Empty title="Page not found" action={<Button asChild><Link to="/">Back to overview</Link></Button>} />} />
+                </Routes>
+              </Suspense></RouteErrorBoundary>
+            </Shell>
+          </SessionGate>
+        } />
+      </Routes>
     </BrowserRouter>
   </QueryClientProvider>
 }

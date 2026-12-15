@@ -464,7 +464,7 @@ def overview(db: Session) -> dict:
     )
     return {
         **counts,
-        "recent": _memory_rows(db, MemoryFilters(), "updated_desc", 6),
+        "recent": _memory_rows(db, MemoryFilters(), "updated_desc", 8),
         "proposed_recent": _memory_rows(
             db,
             MemoryFilters(status=MemoryStatus.PROPOSED),

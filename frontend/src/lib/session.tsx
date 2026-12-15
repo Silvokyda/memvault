@@ -85,7 +85,7 @@ function Login({ onLogin, retry, expired, bootError }: {
   const [error, setError] = useState<unknown>(null)
   const { register, handleSubmit, formState: { errors, isSubmitting } } = useForm({ defaultValues: { token: '' } })
   return <main className="login">
-    <div className="login-top"><Brand /><a href="/docs">API documentation</a></div>
+    <div className="login-top"><Brand /><a href="/docs">Documentation</a></div>
     <div className="login-body">
       <div className="login-form">
         <div className="login-mark"><KeyRound size={23} /></div>

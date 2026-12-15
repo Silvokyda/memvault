@@ -98,15 +98,17 @@ export function Shell({ children }: { children: ReactNode }) {
             writePreference('sidebar', collapsed ? 'open' : 'collapsed')
           }}>{collapsed ? <PanelLeftOpen /> : <PanelLeftClose />}</Button>
       </div>
+      <div className={`instance-chip ${healthTone === 'bad' ? 'bad' : ''}`} title={`${window.location.host} · ${label}`}>
+        <i aria-hidden="true" /><strong className="clamp-one">{window.location.host}</strong><span>v{instance.version}</span>
+      </div>
       <Navigation />
       <div className="sidebar-bottom">
-        <a className="nav-link" href="/docs" target="_blank" rel="noreferrer" aria-label="API documentation" title="API documentation">
+        <a className="nav-link" href="/docs" target="_blank" rel="noreferrer" aria-label="Documentation" title="Documentation">
           <BookOpen size={16} /><span>Documentation</span><ExternalLink className="external" size={12} />
         </a>
         <a className="nav-link" href={github} target="_blank" rel="noreferrer" aria-label="GitHub" title="GitHub">
           <Github size={16} /><span>GitHub</span><ExternalLink className="external" size={12} />
         </a>
-        <div className="instance-footer"><span>Self-hosted</span><code>v{instance.version}</code></div>
       </div>
     </aside>
     <div className="workspace">

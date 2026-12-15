@@ -32,7 +32,13 @@ def test_static_application_is_isolated_from_operator_endpoints(tmp_path, auth):
         assert client.get("/assets/missing.js").status_code == 404
         assert client.get("/api/missing", headers={"Accept": "text/html"}).status_code == 404
         assert client.get("/mcp").status_code == 401
-        assert client.get("/docs").status_code == 200
+        for path in ("/docs", "/docs/", "/docs/quickstart", "/docs/concepts/statuses"):
+            response = client.get(path)
+            assert response.status_code == 200 and "MemVault fixture" in response.text
+            assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
+        swagger = client.get("/docs/swagger")
+        assert swagger.status_code == 200 and "swagger-ui" in swagger.text
+        assert client.get("/docs/oauth2-redirect").status_code == 200
         assert "/api/memories" in client.get("/openapi.json").json()["paths"]
         assert client.get("/api/system").status_code == 401
         redirect = client.get("/api/system/", headers=auth, follow_redirects=False)
@@ -54,6 +60,13 @@ def test_static_application_is_isolated_from_operator_endpoints(tmp_path, auth):
             "proposed_weight",
             "conflict_threshold",
         }
+
+
+def test_swagger_stays_at_docs_without_a_browser_build(tmp_path):
+    with TestClient(create_app(tmp_path), base_url="http://localhost") as client:
+        response = client.get("/docs")
+        assert response.status_code == 200 and "swagger-ui" in response.text
+        assert client.get("/docs/quickstart").status_code == 404
 
 
 def test_rest_authentication_precedes_write_parsing_and_bounds_body(auth):

@@ -4,6 +4,10 @@ The browser app manages memories, projects and checkpoints on one MemVault insta
 Use **AI Connections** for client setup and endpoint verification, and **Retrieval Playground**
 to compare the same project query across supported search modes.
 
+The same build serves public documentation at `/docs`: guides, concepts, configuration,
+deployment and an API reference generated from the instance's `/openapi.json`. The
+documentation needs no sign-in and shows no instance data. Swagger UI moves to `/docs/swagger`.
+
 ## Screenshots
 
 The captured app uses sample records in a disposable MemVault database.
@@ -20,6 +24,7 @@ The captured app uses sample records in a disposable MemVault database.
 | Import & Export | [1280 × 720 dark](screenshots/transfer.png) |
 | System Health | [1440 × 900 light](screenshots/health.png) |
 | Settings | [390 × 844 dark](screenshots/settings.png) |
+| Documentation | [1440 × 900 light guide](screenshots/docs.png), [1440 × 900 dark API reference](screenshots/docs-api.png) |
 
 ## Architecture
 
@@ -127,7 +132,9 @@ MEMVAULT_VISUAL=1 npm run test:e2e -- visual.spec.ts
 ```
 
 To use an installed Chrome instead of downloading Playwright's browser, set
-`PLAYWRIGHT_CHROME_CHANNEL=chrome` and skip `npx playwright install`.
+`PLAYWRIGHT_CHROME_CHANNEL=chrome` and skip `npx playwright install`. Against a remote
+database with high latency, raise `MEMVAULT_EXPECT_TIMEOUT` (milliseconds per assertion) and
+`MEMVAULT_VISUAL_TIMEOUT` (milliseconds for the whole screenshot matrix, default 600000).
 
 The screenshot suite uses a fresh test instance and saves a light and dark matrix under
 `frontend/test-results/visual/`. `scripts/package-screenshots.ps1`, run from the repository

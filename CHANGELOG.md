@@ -3,6 +3,29 @@
 All notable changes are listed here. memvault follows [semantic versioning](https://semver.org);
 until 1.0, minor versions may include breaking changes, which are called out below.
 
+## [Unreleased]
+
+### Added
+
+- Documentation site at `/docs`: guides, concepts, configuration, deployment, security, MCP tools
+  and an API reference generated from the running server's OpenAPI document, with cURL, Python
+  and JavaScript examples and documentation search. It is public and contains no instance data.
+
+### Changed
+
+- Redesigned web app: neutral off-white light theme, near-black dark theme and a single green
+  accent; aligned overview metrics with a status composition bar, a two-column activity grid
+  and a projects table; the instance address and version in the sidebar.
+- Swagger UI moved from `/docs` to `/docs/swagger` when the web app is built. `/openapi.json`
+  is unchanged, and `/docs` still serves Swagger UI when no browser build is present.
+- The overview lists the eight most recently updated memories instead of six.
+
+### Fixed
+
+- "Open latest checkpoint" waits for the project summary to refresh instead of opening the
+  previous checkpoint right after a new one is saved.
+- Secondary text meets WCAG AA contrast in both themes.
+
 ## [0.4.0] - 2026-12-15
 
 ### Added
