@@ -29,7 +29,8 @@ const seed = [
 ] as const
 
 test('capture the implemented application at five viewports in light and dark', async ({ browser, request }) => {
-  test.setTimeout(300_000)
+  // Ten viewport and theme passes over every page, including the documentation site.
+  test.setTimeout(Number(process.env.MEMVAULT_VISUAL_TIMEOUT) || 600_000)
   await mkdir(output, { recursive: true })
   for (const project of new Set(seed.map(([name]) => name))) {
     const response = await request.get('/api/project-summaries', { params: { project }, headers: auth() })
@@ -84,6 +85,13 @@ test('capture the implemented application at five viewports in light and dark', 
         await page.goto('/')
         await expect(page.getByRole('heading', { name: 'Sign in to MemVault' })).toBeVisible()
         await capture(page, label, 'sign-in')
+        await page.goto('/docs/quickstart')
+        await expect(page.getByRole('heading', { name: 'Quickstart', level: 1 })).toBeVisible()
+        await capture(page, label, 'docs')
+        await page.goto('/docs/api-reference')
+        await expect(page.getByRole('heading', { name: 'Create a memory' })).toBeVisible()
+        await capture(page, label, 'docs-api')
+        await page.goto('/')
         await login(page)
         for (const [name, slug] of routes) {
           if (slug !== 'overview') await openPage(page, name)
@@ -116,7 +124,7 @@ test('capture the implemented application at five viewports in light and dark', 
             if (viewport.width <= 760) {
               await capture(page, label, slug)
               await checkpoint.click()
-              await expect(page.getByRole('dialog')).toBeVisible()
+              await expect(page.getByRole('dialog').getByRole('heading', { name: 'Next steps' })).toBeVisible()
               await capture(page, label, 'checkpoint-detail')
               await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click()
               continue

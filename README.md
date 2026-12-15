@@ -63,7 +63,7 @@ This pulls the published image (`ghcr.io/silvokyda/memvault`); use `docker compo
 to build from source instead. Open [MemVault](http://localhost:8000/) and sign in with
 `MEMVAULT_API_TOKEN`. Use the web app to manage memories and projects, inspect checkpoints,
 test retrieval, configure AI clients and transfer JSON backups. The same instance serves
-REST at `/api`, API documentation at `/docs` and MCP at `/mcp`.
+REST at `/api`, documentation at `/docs` (Swagger UI at `/docs/swagger`) and MCP at `/mcp`.
 
 See the [web interface guide and screenshots](docs/frontend.md).
 

@@ -71,7 +71,7 @@ export default function Checkpoints() {
         setOpenMobileDetail(false)
         navigate({ project: event.target.value, id: '' }, true)
       }} />
-      {project && <Button disabled={!latest} onClick={() => { if (latest) select(latest.id) }}>Open latest checkpoint <ArrowRight /></Button>}
+      {project && <Button disabled={!latest || summary.isFetching} onClick={() => { if (latest) select(latest.id) }}>Open latest checkpoint <ArrowRight /></Button>}
       {project && summary.isSuccess && !latest && <span className="muted">No verified checkpoint</span>}
       {project && summary.isError && <Failure error={summary.error} retry={() => void summary.refetch()} />}
     </div>

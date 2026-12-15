@@ -50,7 +50,15 @@ def create_app(frontend_dir: Path | None = None) -> FastAPI:
         async with mcp.session_manager.run():
             yield
 
-    app = FastAPI(title="memvault", version=__version__, lifespan=lifespan)
+    frontend = frontend_dir or Path("frontend/dist")
+    # With the browser app built, /docs is its documentation site and Swagger UI moves aside.
+    has_frontend = (frontend / "index.html").is_file()
+    app = FastAPI(
+        title="memvault",
+        version=__version__,
+        lifespan=lifespan,
+        docs_url="/docs/swagger" if has_frontend else "/docs",
+    )
     app.include_router(router)
 
     @app.exception_handler(httpx.HTTPError)
@@ -77,7 +85,7 @@ def create_app(frontend_dir: Path | None = None) -> FastAPI:
         return {"status": "ok", "version": __version__}
 
     app.mount("/mcp", BearerAuthMiddleware(mcp_app))
-    mount_frontend(app, frontend_dir or Path("frontend/dist"))
+    mount_frontend(app, frontend)
     app.add_middleware(RestProtection)
     app.add_middleware(_McpSlashMiddleware)
     return app

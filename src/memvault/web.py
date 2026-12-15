@@ -62,6 +62,14 @@ def mount_frontend(app: FastAPI, directory: Path) -> None:
     for path in ("/", *(f"/{route}" for route in sorted(BROWSER_ROUTES))):
         app.add_api_route(path, frontend, methods=["GET", "HEAD"], include_in_schema=False)
 
+    # The public documentation site. Registered after FastAPI's own /docs/swagger and
+    # /docs/oauth2-redirect routes, which therefore still take precedence.
+    def documentation(path: str = ""):
+        return FileResponse(index, headers=SPA_HEADERS)
+
+    for path in ("/docs", "/docs/{path:path}"):
+        app.add_api_route(path, documentation, methods=["GET", "HEAD"], include_in_schema=False)
+
 
 class RestProtection:
     """Keep authenticated REST responses out of caches and bound JSON write bodies."""

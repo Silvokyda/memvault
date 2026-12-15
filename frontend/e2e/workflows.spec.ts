@@ -4,6 +4,34 @@ import AxeBuilder from '@axe-core/playwright'
 import { expect, test } from '@playwright/test'
 import { auth, login, openPage, save, token } from './helpers'
 
+test('public documentation site and generated API reference', async ({ page, request }) => {
+  const swagger = await request.get('/docs/swagger')
+  expect(swagger.ok()).toBeTruthy()
+  expect(await swagger.text()).toContain('swagger-ui')
+
+  await page.goto('/docs')
+  await expect(page.getByRole('heading', { name: 'Introduction', level: 1 })).toBeVisible()
+  await expect(page.getByLabel('Instance API token')).toHaveCount(0)
+  await expect(page.getByRole('navigation', { name: 'On this page' })).toBeVisible()
+  await page.getByRole('navigation', { name: 'Documentation' }).getByRole('link', { name: 'Quickstart' }).click()
+  await expect(page.getByRole('heading', { name: 'Quickstart', level: 1 })).toBeVisible()
+
+  await page.getByRole('tab', { name: 'Python' }).first().click()
+  await expect(page.getByRole('tab', { name: 'Python' }).first()).toHaveAttribute('aria-selected', 'true')
+
+  await page.goto('/docs/api-reference')
+  await expect(page.getByRole('heading', { name: 'Create a memory' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Search memories' })).toBeVisible()
+  await expect(page.locator('#create-a-memory').getByText('/api/memories', { exact: true })).toBeVisible()
+
+  await page.keyboard.press('Control+K')
+  await page.getByPlaceholder('Search pages and endpoints…').fill('supersession')
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('heading', { name: 'Statuses and supersession', level: 1 })).toBeVisible()
+  const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze()
+  expect(results.violations).toEqual([])
+})
+
 test('bundled frontend, API, health, authentication and keyboard navigation', async ({ page, request }) => {
   const health = await request.get('/health')
   expect(health.ok()).toBeTruthy()

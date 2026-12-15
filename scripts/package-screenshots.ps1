@@ -17,6 +17,8 @@ $shots = [ordered]@{
     '1280x720-dark-transfer' = 'transfer'
     '1440x900-light-health' = 'health'
     '390x844-dark-settings' = 'settings'
+    '1440x900-light-docs' = 'docs'
+    '1440x900-dark-docs-api' = 'docs-api'
 }
 foreach ($shot in $shots.GetEnumerator()) {
     Copy-Item -LiteralPath (Join-Path $shotPath "$($shot.Key).png") -Destination (Join-Path $docPath "$($shot.Value).png")

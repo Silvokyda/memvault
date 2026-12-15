@@ -75,7 +75,7 @@ export default function Settings({ theme, setTheme }: { theme: Theme; setTheme: 
             <Link to="/connections">Connection configuration <ArrowRight size={14} /></Link>
             <Link to="/transfer">Import & export <ArrowRight size={14} /></Link>
             <a href={`${repo}#backups`} target="_blank" rel="noreferrer">Backup and restore instructions <ExternalLink size={14} /></a>
-            <a href="/docs" target="_blank" rel="noreferrer">API documentation <ExternalLink size={14} /></a>
+            <a href="/docs" target="_blank" rel="noreferrer">Documentation <ExternalLink size={14} /></a>
             <a href={`${repo}/blob/main/SECURITY.md`} target="_blank" rel="noreferrer">Security policy <ExternalLink size={14} /></a>
           </div>
         </div>

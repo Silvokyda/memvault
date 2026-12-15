@@ -11,7 +11,7 @@ export function useAppearance() {
     const apply = () => {
       const current = theme === 'system' ? preference.matches ? 'dark' : 'light' : theme
       document.documentElement.dataset.theme = current
-      document.querySelector('meta[name=theme-color]')?.setAttribute('content', current === 'dark' ? '#171c1a' : '#f6f7f5')
+      document.querySelector('meta[name=theme-color]')?.setAttribute('content', current === 'dark' ? '#09090b' : '#f4f4f1')
     }
     apply()
     preference.addEventListener('change', apply)
