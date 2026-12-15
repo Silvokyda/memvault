@@ -1,21 +1,17 @@
 # Architecture
 
 ```
- AI clients (Claude Code, Cursor, local agents, scripts)
-        |                    |
-   MCP (HTTP / stdio)     REST /api
-        |                    |
-        +---------+----------+
-                  |
-          BearerAuth + Host check
-                  |
-             service.py   <- all memory logic lives here
-          /       |        \
-   embeddings   search    context compiler
-   (hash/openai (FTS + vector,  (checkpoint, current,
-    /ollama)     RRF fusion)     proposed, history)
-                  |
-        PostgreSQL + pgvector
+AI clients and scripts               Browser workbench at /
+         |                                      |
+  MCP (HTTP / stdio)                        REST /api
+         |                                      |
+         +----------------+---------------------+
+                          |
+             service.py (shared memory logic)
+                /         |          \
+         embeddings     search    context compiler
+                          |
+                PostgreSQL + pgvector
 ```
 
 ## Modules
@@ -29,7 +25,9 @@
 | `api.py` | REST routes (thin layer over `service`) |
 | `mcp_server.py` | MCP tools (thin layer over `service`) and server instructions |
 | `auth.py` | Bearer token check for both REST and MCP |
-| `main.py` | Builds the ASGI app: `/api`, `/mcp`, `/health` |
+| `main.py` | Builds the ASGI app and mounts the REST, MCP, health and web routes |
+| `web.py` | Serves the browser shell and hashed assets and applies HTTP protections |
+| `frontend/` | Same-origin, route-split React workbench. See [frontend architecture](frontend.md) |
 
 ## The memory model
 
@@ -65,4 +63,6 @@ history. It stops at the token budget (estimated as characters / 4).
 - The MCP endpoint validates the `Host` header against `MEMVAULT_ALLOWED_HOSTS`
   (DNS-rebinding protection).
 - docker compose binds the app to localhost; TLS terminates at Caddy.
-- v0.1 has a single token with full access. Scoped tokens are on the roadmap.
+- A single instance token grants full access. In the browser it lives in the current tab's
+  React session and is sent only in the same-origin Authorization header. REST and MCP
+  clients continue to provide bearer credentials independently.

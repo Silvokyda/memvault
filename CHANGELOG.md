@@ -3,6 +3,42 @@
 All notable changes are listed here. memvault follows [semantic versioning](https://semver.org);
 until 1.0, minor versions may include breaking changes, which are called out below.
 
+## [Unreleased]
+
+### Added
+
+- Same-origin MemVault web app with a paginated memory explorer, conflict review, project
+  operations, checkpoints, MCP setup, retrieval comparison, JSON transfer and system health.
+- Instance-token sign-in, keyboard navigation, light and dark themes, and an optional sample
+  workflow that resumes from the browser.
+- Authenticated memory listing and filters, project summaries, overview data, and sanitized
+  instance configuration.
+- Multi-stage image build for the static frontend, frontend checks in CI, and a Compose
+  smoke test that exercises the bundled app, PostgreSQL and MCP.
+- `GET /api/memories/search` accepts the same status, kind, tag and date filters as the listing.
+- Project routes accept names containing `/`, and query-parameter equivalents
+  (`GET /api/project-context`, `POST /api/project-checkpoints`, `DELETE /api/project`) take
+  the project as `?project=`.
+
+### Changed
+
+- `/` and the web app paths (`/memories`, `/projects`, ...) now serve the browser app.
+  Unknown paths, including unknown `/api/*` routes, still return JSON 404s.
+- The Docker image no longer writes Uvicorn request access logs, so tokens and retrieval
+  queries in URLs stay out of logs. Use your reverse proxy for request logging.
+- Database failures in REST requests return `503 {"detail": "Database operation failed"}`
+  instead of an unhandled 500.
+
+### Fixed
+
+- English full-text queries apply stemming once, preserving ranked matches for normalized terms.
+- Checkpoint writes for the same project are serialized across REST and MCP.
+
+### Security
+
+- Same-origin browser requests, a restrictive application Content Security Policy,
+  no-store REST responses, and size limits on JSON writes.
+
 ## [0.3.0] - 2026-12-11
 
 ### Added

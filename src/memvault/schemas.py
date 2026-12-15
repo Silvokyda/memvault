@@ -1,6 +1,7 @@
 """Request/response models for the REST API."""
 
-from typing import Literal
+from datetime import datetime
+from typing import Generic, Literal, TypeVar
 
 from pydantic import BaseModel, Field
 
@@ -56,6 +57,52 @@ class SaveResult(BaseModel):
 class ContextOut(BaseModel):
     project: str
     context: str
+
+
+Item = TypeVar("Item")
+
+
+class Page(BaseModel, Generic[Item]):
+    items: list[Item]
+    total: int
+    page: int
+    page_size: int
+
+
+class MemoryCounts(BaseModel):
+    memories: int
+    proposed: int
+    verified: int
+    superseded: int
+
+
+class CheckpointRef(BaseModel):
+    id: int
+    created_at: datetime
+
+
+class ProjectSummary(MemoryCounts):
+    project: str
+    last_activity: datetime
+    latest_checkpoint: CheckpointRef | None
+
+
+class Overview(MemoryCounts):
+    projects: int
+    recent: list[MemoryOut]
+    proposed_recent: list[MemoryOut]
+    checkpoints: list[MemoryOut]
+    project_activity: list[ProjectSummary]
+
+
+class InstanceInfo(BaseModel):
+    version: str
+    authentication_required: bool
+    embedding_provider: Literal["hash", "openai", "ollama"]
+    embedding_dimensions: int
+    context_token_budget: int
+    proposed_weight: float
+    conflict_threshold: float
 
 
 class ImportMemory(BaseModel):

@@ -1,22 +1,31 @@
 """REST API routes (mounted under /api)."""
 
-from typing import Literal
+from dataclasses import replace
+from datetime import UTC
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import AwareDatetime
 from sqlalchemy.orm import Session
 
-from memvault import service
+from memvault import __version__, service
 from memvault.auth import require_token
+from memvault.config import get_settings
 from memvault.db import get_db
+from memvault.models import MemoryKind, MemoryStatus
 from memvault.schemas import (
     CheckpointCreate,
     ContextOut,
     DeleteResult,
     ImportRequest,
     ImportResult,
+    InstanceInfo,
     MemoryCreate,
     MemoryOut,
+    Overview,
+    Page,
     ProjectDeleteResult,
+    ProjectSummary,
     SaveResult,
     StatusUpdate,
 )
@@ -30,6 +39,86 @@ def _handle(exc: Exception) -> HTTPException:
     return HTTPException(status_code=422, detail=str(exc))
 
 
+def memory_filters(
+    status: MemoryStatus | None = None,
+    kind: MemoryKind | None = None,
+    tag: Annotated[
+        list[Annotated[str, Query(min_length=1, max_length=service.MAX_TAG_CHARS)]] | None,
+        Query(max_length=service.MAX_TAGS),
+    ] = None,
+    updated_from: AwareDatetime | None = None,
+    updated_before: AwareDatetime | None = None,
+    created_from: AwareDatetime | None = None,
+    created_before: AwareDatetime | None = None,
+    superseded_by: int | None = Query(None, ge=1),
+) -> service.MemoryFilters:
+    if updated_from and updated_before and updated_from >= updated_before:
+        raise HTTPException(422, "updated_before must be after updated_from")
+    if created_from and created_before and created_from >= created_before:
+        raise HTTPException(422, "created_before must be after created_from")
+    if tag and any(not value.strip() for value in tag):
+        raise HTTPException(422, "tags must contain a non-whitespace character")
+    return service.MemoryFilters(
+        status=status,
+        kind=kind,
+        tags=tuple(tag or ()),
+        updated_from=updated_from.astimezone(UTC) if updated_from else None,
+        updated_before=updated_before.astimezone(UTC) if updated_before else None,
+        created_from=created_from.astimezone(UTC) if created_from else None,
+        created_before=created_before.astimezone(UTC) if created_before else None,
+        superseded_by=superseded_by,
+    )
+
+
+@router.get("/system", response_model=InstanceInfo)
+def system_information():
+    settings = get_settings()
+    return {
+        "version": __version__,
+        "authentication_required": not settings.allow_no_auth,
+        "embedding_provider": settings.embedding_provider,
+        "embedding_dimensions": settings.embedding_dim,
+        "context_token_budget": settings.context_token_budget,
+        "proposed_weight": settings.proposed_weight,
+        "conflict_threshold": settings.effective_conflict_threshold,
+    }
+
+
+@router.get("/overview", response_model=Overview)
+def overview(db: Session = Depends(get_db)):
+    return service.overview(db)
+
+
+@router.get("/project-summaries", response_model=Page[ProjectSummary])
+def project_summaries(
+    project: str | None = Query(None, max_length=service.MAX_PROJECT_CHARS),
+    page: int = Query(1, ge=1, le=1_000_000),
+    page_size: int = Query(25, ge=1, le=100),
+    db: Session = Depends(get_db),
+):
+    try:
+        return service.project_summaries(db, page=page, page_size=page_size, project=project)
+    except ValueError as exc:
+        raise _handle(exc) from exc
+
+
+@router.get("/memories", response_model=Page[MemoryOut])
+def browse_memories(
+    project: str | None = Query(None, max_length=service.MAX_PROJECT_CHARS),
+    page: int = Query(1, ge=1, le=1_000_000),
+    page_size: int = Query(25, ge=1, le=100),
+    sort: service.MemorySort = "updated_desc",
+    filters: service.MemoryFilters = Depends(memory_filters),
+    db: Session = Depends(get_db),
+):
+    try:
+        return service.browse_memories(
+            db, filters=replace(filters, project=project), page=page, page_size=page_size, sort=sort
+        )
+    except ValueError as exc:
+        raise _handle(exc) from exc
+
+
 @router.post("/memories", response_model=SaveResult, status_code=201)
 def create_memory(body: MemoryCreate, db: Session = Depends(get_db)):
     try:
@@ -41,11 +130,12 @@ def create_memory(body: MemoryCreate, db: Session = Depends(get_db)):
 
 @router.get("/memories/search", response_model=list[MemoryOut])
 def search_memories(
-    project: str,
+    project: str = Query(max_length=service.MAX_PROJECT_CHARS),
     q: str = Query(min_length=1, max_length=service.MAX_QUERY_CHARS),
     limit: int = Query(10, ge=1, le=100),
     mode: Literal["hybrid", "vector", "keyword"] = "hybrid",
     include_superseded: bool = False,
+    filters: service.MemoryFilters = Depends(memory_filters),
     db: Session = Depends(get_db),
 ):
     try:
@@ -56,6 +146,7 @@ def search_memories(
             limit=limit,
             mode=mode,
             include_superseded=include_superseded,
+            filters=filters,
         )
     except ValueError as exc:
         raise _handle(exc) from exc
@@ -97,7 +188,8 @@ def projects(db: Session = Depends(get_db)):
     return service.list_projects(db)
 
 
-@router.delete("/projects/{project}", response_model=ProjectDeleteResult)
+@router.delete("/projects/{project:path}", response_model=ProjectDeleteResult)
+@router.delete("/project", response_model=ProjectDeleteResult)
 def delete_project(
     project: str,
     confirm: str = Query(description="Repeat the project name to confirm"),
@@ -116,21 +208,32 @@ def delete_project(
     return {"project": name, "deleted": deleted}
 
 
-@router.get("/projects/{project}/context", response_model=ContextOut)
+@router.get("/projects/{project:path}/context", response_model=ContextOut)
+@router.get("/project-context", response_model=ContextOut)
 def context(
     project: str,
     q: str | None = Query(None, max_length=service.MAX_QUERY_CHARS),
     token_budget: int | None = Query(None, ge=100, le=32000),
+    mode: service.SearchMode = "hybrid",
+    include_history: bool = True,
     db: Session = Depends(get_db),
 ):
     try:
-        text = service.compile_context(db, project=project, query=q, token_budget=token_budget)
+        text = service.compile_context(
+            db,
+            project=project,
+            query=q,
+            token_budget=token_budget,
+            mode=mode,
+            include_history=include_history,
+        )
     except ValueError as exc:
         raise _handle(exc) from exc
     return {"project": project.strip().lower(), "context": text}
 
 
-@router.post("/projects/{project}/checkpoint", response_model=MemoryOut, status_code=201)
+@router.post("/projects/{project:path}/checkpoint", response_model=MemoryOut, status_code=201)
+@router.post("/project-checkpoints", response_model=MemoryOut, status_code=201)
 def create_checkpoint(project: str, body: CheckpointCreate, db: Session = Depends(get_db)):
     try:
         return service.checkpoint(db, project=project, **body.model_dump()).to_dict()

@@ -1,3 +1,10 @@
+FROM --platform=$BUILDPLATFORM node:22-bookworm-slim AS frontend
+WORKDIR /web
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY frontend/ ./
+RUN npm run build
+
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -19,6 +26,7 @@ RUN pip install --no-deps .
 COPY alembic.ini ./
 COPY migrations ./migrations
 COPY scripts/start.sh ./scripts/start.sh
+COPY --from=frontend /web/dist /app/frontend/dist
 RUN chmod +x scripts/start.sh
 
 USER memvault

@@ -60,8 +60,12 @@ curl localhost:8000/health
 ```
 
 This pulls the published image (`ghcr.io/silvokyda/memvault`); use `docker compose up -d --build`
-to build from source instead. The API is on `http://localhost:8000/api` (docs at `/docs`,
-click **Authorize** and paste your token) and MCP at `http://localhost:8000/mcp`.
+to build from source instead. Open [MemVault](http://localhost:8000/) and sign in with
+`MEMVAULT_API_TOKEN`. Use the web app to manage memories and projects, inspect checkpoints,
+test retrieval, configure AI clients and transfer JSON backups. The same instance serves
+REST at `/api`, API documentation at `/docs` and MCP at `/mcp`.
+
+See the [web interface guide and screenshots](docs/frontend.md).
 
 ### Choose embeddings before the first start
 
@@ -103,6 +107,14 @@ cp .env.example .env    # set MEMVAULT_API_TOKEN and MEMVAULT_DATABASE_URL
 .venv/bin/uvicorn memvault.main:app --port 8000
 ```
 
+For the browser app, build the assets first with Node 22 LTS and npm. Start Uvicorn from the
+repository root so FastAPI can find `frontend/dist`.
+
+```bash
+npm --prefix frontend ci
+npm --prefix frontend run build
+```
+
 ## Deploy on a VPS with HTTPS
 
 1. Point a DNS A record (e.g. `memory.example.com`) at your server.
@@ -114,6 +126,7 @@ cp .env.example .env    # set MEMVAULT_API_TOKEN and MEMVAULT_DATABASE_URL
 The app port is bound to `127.0.0.1` only; the public entry point is Caddy on 443.
 The server refuses to start without `MEMVAULT_API_TOKEN`. A 1-2 GB VPS (amd64 or arm64)
 is plenty when embeddings come from an API or the hash provider.
+For Nginx or an existing reverse proxy, see [proxy and deployment settings](docs/frontend.md#reverse-proxies).
 
 ## Upgrading
 
@@ -123,7 +136,9 @@ docker compose pull && docker compose up -d
 
 Database migrations run automatically on start. Pin `MEMVAULT_VERSION` in `.env`
 (e.g. `0.1.0`) to upgrade deliberately, and read the [changelog](CHANGELOG.md) first.
-Without Docker: `git pull`, reinstall as above, then `alembic upgrade head`.
+Keep the same Compose project name, PostgreSQL volume, API token and embedding settings
+when upgrading. The browser assets ship inside the app image.
+Without Docker, pull the new source, reinstall, build the browser assets and run `alembic upgrade head`.
 
 ## Backups
 
@@ -140,7 +155,8 @@ Restore into a fresh stack with:
 docker compose exec -T db pg_restore -U memvault -d memvault --clean --if-exists < memvault-YYYY-MM-DD.dump
 ```
 
-With an external database, use your provider's backups, or save `GET /api/export` regularly.
+Use **Import & Export** to download an instance or project JSON backup from the browser.
+With an external database, also use your provider's database backup tooling.
 `/health` returns 503 when the database is unreachable, so the Docker healthcheck and any
 uptime monitor will notice an outage.
 
@@ -232,15 +248,20 @@ supersede when things change, checkpoint before ending).
 
 | Method | Path | |
 |---|---|---|
+| `GET` | `/api/memories` | paginated listing, project, status, kind, tags, creation and update dates and sorting |
 | `POST` | `/api/memories` | create (supports `supersedes`) |
 | `GET` | `/api/memories/search?project=&q=` | hybrid search (`mode=hybrid\|vector\|keyword`) |
 | `GET` | `/api/memories/{id}` | read |
 | `PATCH` | `/api/memories/{id}/status` | change status |
 | `DELETE` | `/api/memories/{id}` | delete permanently (prefer superseding to keep history) |
 | `GET` | `/api/projects` | list projects |
+| `GET` | `/api/project-summaries` | paginated counts, activity and latest checkpoint |
+| `GET` | `/api/overview` | instance-wide counts and recent records |
+| `GET` | `/api/system` | authenticated, sanitized instance configuration |
 | `DELETE` | `/api/projects/{project}?confirm={project}` | delete all of a project's memories |
 | `GET` | `/api/projects/{project}/context` | compiled context |
 | `POST` | `/api/projects/{project}/checkpoint` | create checkpoint |
+| | `/api/project-context`, `/api/project-checkpoints`, `/api/project` | same project operations with `?project=` instead of a path segment |
 | `GET` | `/api/export?project=` | JSON export |
 | `POST` | `/api/import?project=` | import a JSON export (ids remapped, duplicates skipped) |
 
@@ -275,7 +296,8 @@ ruff check . && pytest
 
 Without `MEMVAULT_TEST_DATABASE_URL`, database tests are skipped.
 
-See [docs/architecture.md](docs/architecture.md) for how it fits together.
+See [docs/architecture.md](docs/architecture.md) and [docs/frontend.md](docs/frontend.md)
+for architecture, browser development and verification.
 
 ## Roadmap
 
@@ -285,7 +307,7 @@ See [docs/architecture.md](docs/architecture.md) for how it fits together.
 - [ ] Per-project API keys and read-only tokens
 - [x] Import from JSON export
 - [ ] Encrypted backups
-- [ ] Minimal web UI to browse and edit memories
+- [x] Browser workbench for managing and retrieving memories
 
 ## License
 
