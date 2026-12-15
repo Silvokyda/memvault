@@ -59,6 +59,7 @@ def test_static_application_is_isolated_from_operator_endpoints(tmp_path, auth):
             "context_token_budget",
             "proposed_weight",
             "conflict_threshold",
+            "oauth_enabled",
         }
 
 
