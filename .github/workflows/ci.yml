@@ -38,7 +38,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: docker build -t memvault:ci .
       - name: Validate docker-compose.yml (bundled and external database)
         run: |
           cp .env.example .env
@@ -48,3 +47,56 @@ jobs:
             docker compose config > resolved.yml
           ! grep -qE '^  db:' resolved.yml
           grep -q 'example.com/x' resolved.yml
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Start the bundled app and database
+        run: |
+          cat > .env <<'EOF'
+          COMPOSE_PROFILES=db
+          POSTGRES_PASSWORD=compose-smoke-database-only
+          MEMVAULT_API_TOKEN=compose-smoke-browser-token-only
+          MEMVAULT_EMBEDDING_PROVIDER=hash
+          MEMVAULT_EMBEDDING_DIM=384
+          EOF
+          docker compose up --build --wait --wait-timeout 180
+      - name: Exercise frontend, REST, auth, database and MCP
+        working-directory: frontend
+        env:
+          MEMVAULT_TEST_TOKEN: compose-smoke-browser-token-only
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          npm run test:e2e -- --grep-invert 'capture the implemented application'
+      - name: Upload browser report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: docker-playwright-report
+          path: frontend/playwright-report
+          if-no-files-found: ignore
+      - name: Show stack logs on failure
+        if: failure()
+        run: docker compose logs --no-color
+      - name: Stop the disposable stack
+        if: always()
+        run: docker compose down --volumes
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+      - run: npm test

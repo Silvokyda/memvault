@@ -8,14 +8,16 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
 
-from sqlalchemy import Text, cast, delete, func, select
-from sqlalchemy.orm import Session
+from sqlalchemy import Text, cast, delete, func, select, true
+from sqlalchemy.dialects.postgresql import TSQUERY
+from sqlalchemy.orm import Session, defer
 
 from memvault.config import get_settings
 from memvault.embeddings import get_embedder
 from memvault.models import Memory, MemoryKind, MemoryStatus
 
 SearchMode = Literal["hybrid", "vector", "keyword"]
+MemorySort = Literal["updated_desc", "updated_asc", "created_desc", "created_asc", "id_desc"]
 RRF_K = 60
 
 # Input limits. Keep column-backed limits in step with models.py.
@@ -42,6 +44,40 @@ class ScoredMemory:
 
     def to_dict(self) -> dict:
         return {**self.memory.to_dict(), "score": round(self.score, 6)}
+
+
+@dataclass(frozen=True)
+class MemoryFilters:
+    project: str | None = None
+    status: MemoryStatus | None = None
+    kind: MemoryKind | None = None
+    tags: tuple[str, ...] = ()
+    updated_from: datetime | None = None
+    updated_before: datetime | None = None
+    created_from: datetime | None = None
+    created_before: datetime | None = None
+    superseded_by: int | None = None
+
+    def apply(self, stmt):
+        if self.project is not None:
+            stmt = stmt.where(Memory.project == _clean_project(self.project))
+        if self.status is not None:
+            stmt = stmt.where(Memory.status == self.status)
+        if self.kind is not None:
+            stmt = stmt.where(Memory.kind == self.kind)
+        if self.tags:
+            stmt = stmt.where(Memory.tags.contains([tag.strip().lower() for tag in self.tags]))
+        if self.updated_from is not None:
+            stmt = stmt.where(Memory.updated_at >= self.updated_from)
+        if self.updated_before is not None:
+            stmt = stmt.where(Memory.updated_at < self.updated_before)
+        if self.created_from is not None:
+            stmt = stmt.where(Memory.created_at >= self.created_from)
+        if self.created_before is not None:
+            stmt = stmt.where(Memory.created_at < self.created_before)
+        if self.superseded_by is not None:
+            stmt = stmt.where(Memory.superseded_by_id == self.superseded_by)
+        return stmt
 
 
 # --------------------------------------------------------------------------- writes
@@ -176,9 +212,12 @@ def checkpoint(
             lines.append(f"{titles[key]}:")
             lines.extend(f"- {item}" for item in items)
 
+    project = _clean_project(project)
+    # Serialize checkpoint handoffs for the same project across REST and MCP workers.
+    db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(project, 7183))))
     previous = db.scalars(
         select(Memory.id).where(
-            Memory.project == _clean_project(project),
+            Memory.project == project,
             Memory.kind == MemoryKind.CHECKPOINT,
             Memory.status != MemoryStatus.SUPERSEDED,
         )
@@ -317,6 +356,131 @@ def import_memories(db: Session, items: list[dict], *, project: str | None = Non
 # --------------------------------------------------------------------------- reads
 
 
+def _read_memories():
+    return select(Memory).options(defer(Memory.embedding), defer(Memory.search_tsv))
+
+
+def _memory_rows(
+    db: Session, filters: MemoryFilters, sort: MemorySort, limit: int, offset: int = 0
+) -> list[dict]:
+    order = {
+        "updated_desc": Memory.updated_at.desc(),
+        "updated_asc": Memory.updated_at.asc(),
+        "created_desc": Memory.created_at.desc(),
+        "created_asc": Memory.created_at.asc(),
+        "id_desc": Memory.id.desc(),
+    }[sort]
+    items = db.scalars(
+        filters.apply(_read_memories())
+        .order_by(order, Memory.id.desc())
+        .offset(offset)
+        .limit(limit)
+    )
+    return [memory.to_dict() for memory in items]
+
+
+def browse_memories(
+    db: Session, *, filters: MemoryFilters, page: int, page_size: int, sort: MemorySort
+) -> dict:
+    items = _memory_rows(db, filters, sort, page_size, (page - 1) * page_size)
+    total = db.scalar(filters.apply(select(func.count()).select_from(Memory)))
+    return {
+        "items": items,
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+    }
+
+
+def _memory_counts():
+    return (
+        func.count().label("memories"),
+        *(
+            func.count().filter(Memory.status == status).label(status.value)
+            for status in MemoryStatus
+        ),
+    )
+
+
+def project_summaries(
+    db: Session, *, page: int = 1, page_size: int = 25, project: str | None = None
+) -> dict:
+    counts = select(
+        Memory.project, *_memory_counts(), func.max(Memory.updated_at).label("last_activity")
+    ).group_by(Memory.project)
+    total = select(func.count(func.distinct(Memory.project)))
+    if project is not None:
+        name = _clean_project(project)
+        counts = counts.where(Memory.project == name)
+        total = total.where(Memory.project == name)
+    paged = (
+        counts.order_by(func.max(Memory.updated_at).desc(), Memory.project)
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+        .subquery()
+    )
+    latest = (
+        select(Memory.id.label("checkpoint_id"), Memory.created_at.label("checkpoint_created"))
+        .where(
+            Memory.project == paged.c.project,
+            Memory.kind == MemoryKind.CHECKPOINT,
+            Memory.status == MemoryStatus.VERIFIED,
+        )
+        .order_by(Memory.created_at.desc(), Memory.id.desc())
+        .limit(1)
+        .lateral()
+    )
+    results = db.execute(
+        select(paged, latest)
+        .select_from(paged.outerjoin(latest, true()))
+        .order_by(paged.c.last_activity.desc(), paged.c.project)
+    ).mappings()
+    items = []
+    for row in results:
+        item = dict(row)
+        checkpoint_id = item.pop("checkpoint_id")
+        checkpoint_created = item.pop("checkpoint_created")
+        item["latest_checkpoint"] = (
+            {"id": checkpoint_id, "created_at": checkpoint_created}
+            if checkpoint_id is not None
+            else None
+        )
+        items.append(item)
+    return {
+        "items": items,
+        "total": db.scalar(total),
+        "page": page,
+        "page_size": page_size,
+    }
+
+
+def overview(db: Session) -> dict:
+    counts = (
+        db.execute(
+            select(*_memory_counts(), func.count(func.distinct(Memory.project)).label("projects"))
+        )
+        .mappings()
+        .one()
+    )
+    return {
+        **counts,
+        "recent": _memory_rows(db, MemoryFilters(), "updated_desc", 6),
+        "proposed_recent": _memory_rows(
+            db,
+            MemoryFilters(status=MemoryStatus.PROPOSED),
+            "updated_desc",
+            4,
+        ),
+        "checkpoints": _memory_rows(
+            db,
+            MemoryFilters(kind=MemoryKind.CHECKPOINT, status=MemoryStatus.VERIFIED),
+            "created_desc",
+            4,
+        ),
+        "project_activity": project_summaries(db, page_size=4)["items"],
+    }
+
+
 def search(
     db: Session,
     *,
@@ -327,6 +491,7 @@ def search(
     include_superseded: bool = False,
     status_aware: bool = True,
     kinds: Iterable[str] | None = None,
+    filters: MemoryFilters | None = None,
 ) -> list[ScoredMemory]:
     """Hybrid search: full-text and vector rankings fused with reciprocal rank fusion.
 
@@ -338,7 +503,9 @@ def search(
         raise ValueError(f"query must be at most {MAX_QUERY_CHARS} characters")
     limit = max(1, min(limit, 100))
     pool = max(limit * 4, 20)
-    base = select(Memory).where(Memory.project == project)
+    base = _read_memories().where(Memory.project == project)
+    if filters is not None:
+        base = filters.apply(base)
     if not include_superseded:
         base = base.where(Memory.status != MemoryStatus.SUPERSEDED)
     if kinds:
@@ -355,9 +522,11 @@ def search(
     if mode in ("hybrid", "keyword"):
         # OR the query terms so natural-language questions still match; ts_rank orders
         # documents that match more terms first.
-        tsq = func.to_tsquery(
-            "english",
+        # plainto_tsquery already normalized the terms. Cast after joining them with OR
+        # so English stemming is applied exactly once.
+        tsq = cast(
             func.replace(cast(func.plainto_tsquery("english", query), Text), "&", "|"),
+            TSQUERY,
         )
         rows = db.scalars(
             base.where(Memory.search_tsv.op("@@")(tsq))
@@ -382,7 +551,13 @@ def search(
 
 
 def compile_context(
-    db: Session, *, project: str, query: str | None = None, token_budget: int | None = None
+    db: Session,
+    *,
+    project: str,
+    query: str | None = None,
+    token_budget: int | None = None,
+    mode: SearchMode = "hybrid",
+    include_history: bool = True,
 ) -> str:
     """Build a bounded, clearly labelled context block for a model to read.
 
@@ -410,13 +585,17 @@ def compile_context(
     ).first()
 
     if query:
-        hits = [r.memory for r in search(db, project=project, query=query, limit=30)]
+        hits = [r.memory for r in search(db, project=project, query=query, limit=30, mode=mode)]
         current = [m for m in hits if m.status == MemoryStatus.VERIFIED and m.kind != "checkpoint"]
         proposed = [m for m in hits if m.status == MemoryStatus.PROPOSED]
     else:
         current = recent(MemoryStatus.VERIFIED, 30, exclude_kind=MemoryKind.CHECKPOINT)
         proposed = recent(MemoryStatus.PROPOSED, 10)
-    history = recent(MemoryStatus.SUPERSEDED, 5, exclude_kind=MemoryKind.CHECKPOINT)
+    history = (
+        recent(MemoryStatus.SUPERSEDED, 5, exclude_kind=MemoryKind.CHECKPOINT)
+        if include_history
+        else []
+    )
 
     out: list[str] = [f"# Memory context for project '{project}'"]
     used = _tokens(out[0])

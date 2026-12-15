@@ -2,12 +2,14 @@
 
 import contextlib
 import logging
+from pathlib import Path
 
 import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from mcp.server.transport_security import TransportSecuritySettings
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 
 from memvault import __version__
 from memvault.api import router
@@ -15,11 +17,12 @@ from memvault.auth import BearerAuthMiddleware
 from memvault.config import get_settings
 from memvault.db import get_engine
 from memvault.mcp_server import mcp
+from memvault.web import RestProtection, mount_frontend
 
 logger = logging.getLogger("memvault")
 
 
-def create_app() -> FastAPI:
+def create_app(frontend_dir: Path | None = None) -> FastAPI:
     settings = get_settings()
     if not settings.api_token and not settings.allow_no_auth:
         raise RuntimeError(
@@ -52,8 +55,13 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(httpx.HTTPError)
     async def embedding_provider_error(_: Request, exc: httpx.HTTPError):
-        logger.error("Embedding provider request failed: %s", exc)
+        logger.error("Embedding provider request failed (%s)", type(exc).__name__)
         return JSONResponse(status_code=502, content={"detail": "Embedding provider unavailable"})
+
+    @app.exception_handler(DBAPIError)
+    async def database_error(_: Request, exc: DBAPIError):
+        logger.error("Database operation failed (%s)", type(exc).__name__)
+        return JSONResponse(status_code=503, content={"detail": "Database operation failed"})
 
     @app.get("/health", include_in_schema=False)
     def health():
@@ -61,7 +69,7 @@ def create_app() -> FastAPI:
             with get_engine().connect() as conn:
                 conn.execute(text("SELECT 1"))
         except Exception:
-            logger.exception("Health check: database unreachable")
+            logger.warning("Health check: database unreachable")
             return JSONResponse(
                 status_code=503,
                 content={"status": "error", "database": "unreachable", "version": __version__},
@@ -69,6 +77,8 @@ def create_app() -> FastAPI:
         return {"status": "ok", "version": __version__}
 
     app.mount("/mcp", BearerAuthMiddleware(mcp_app))
+    mount_frontend(app, frontend_dir or Path("frontend/dist"))
+    app.add_middleware(RestProtection)
     app.add_middleware(_McpSlashMiddleware)
     return app
 
