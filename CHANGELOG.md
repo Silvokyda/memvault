@@ -3,6 +3,24 @@
 All notable changes are listed here. memvault follows [semantic versioning](https://semver.org);
 until 1.0, minor versions may include breaking changes, which are called out below.
 
+## [0.6.1] - 2026-12-21
+
+### Changed
+
+- MCP clients are told to keep memory in sync on their own: the server instructions and the
+  `save_memory` and `checkpoint` tool descriptions now ask the model to save decisions, facts,
+  preferences, completed work and failed approaches as they come up, without waiting to be
+  asked, and to checkpoint after substantial work.
+- `get_context` over MCP ends with a "Keep this memory current" reminder, which also says how
+  long ago the project was last saved when that is more than three days. This reaches clients,
+  such as ChatGPT, that may not read server instructions.
+
+### Fixed
+
+- Re-importing an edited Claude Code memory file no longer leaves two current memories. The new
+  version now supersedes the memory imported from the same file (same project, source and
+  `claude_code_name`). `POST /api/import` reports how many it replaced in `superseded`.
+
 ## [0.6.0] - 2026-12-16
 
 ### Added

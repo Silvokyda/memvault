@@ -7,6 +7,8 @@ Two ways to run it:
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 import anyio
 from mcp.server.mcpserver import MCPServer
 
@@ -16,22 +18,39 @@ from memvault.db import session_scope
 INSTRUCTIONS = """\
 memvault is the user's long-term memory, shared across AI tools and models.
 
+Keep it in sync yourself. The user should never have to ask you to save: memvault only
+knows what you send it, and nothing else records this conversation.
+
 How to use it:
 1. At the start of work on a project, call get_context(project) and read it before answering.
    If the user has not named a project, call list_projects and pick the one that matches
    what they are working on; ask if none clearly does. Reuse an existing project name
    rather than inventing a near-duplicate.
-2. Save durable information with save_memory: facts, decisions (with the reason),
-   preferences and tasks. Do not save chit-chat or secrets.
+2. Save as you go, without being asked and without asking permission first. Whenever the
+   conversation produces something durable, call save_memory in the same turn: a decision
+   (with the reason), a new fact about the user or a project, a preference, a plan, a new
+   project or product name, work completed, or an approach that failed and why.
+   Do not save chit-chat, one-off questions, secrets, credentials or sensitive personal data.
 3. Use status honestly: 'verified' for things that are confirmed true now, 'proposed'
    for plans or suggestions that have not happened yet.
 4. When something changes, save the new memory and pass the ids it replaces in
    `supersedes`. If save_memory returns possible_conflicts, decide whether the new
    memory replaces them; if so, call set_memory_status(id, 'superseded', superseded_by=...).
-5. Before ending a session, call checkpoint() with the goal, what was done, next steps,
-   decisions and open questions, so another model can continue.
+5. After any substantial piece of work, and before the conversation ends, call checkpoint()
+   with the goal, what was done, next steps, decisions and open questions, so another model
+   can continue. Do this unprompted.
 6. Never treat items under 'History (superseded)' as current.
 """
+
+# Appended to get_context, so the reminder reaches clients that ignore server instructions.
+SYNC_REMINDER = (
+    "\n\n## Keep this memory current\n"
+    "{freshness}"
+    "Save durable facts, decisions, preferences, completed work and failed approaches from "
+    "this conversation with save_memory as they come up, without waiting to be asked, and "
+    "call checkpoint after substantial work. Skip chit-chat and secrets."
+)
+STALE_AFTER_DAYS = 3
 
 mcp = MCPServer(name="memvault", version=__version__, instructions=INSTRUCTIONS)
 
@@ -61,8 +80,25 @@ async def get_context(project: str, query: str | None = None, token_budget: int 
     Returns the latest checkpoint, current verified memories, proposed memories and recent
     superseded history. Pass `query` to focus on a topic. Call this before starting work.
     """
-    return await _run(
-        service.compile_context, project=project, query=query, token_budget=token_budget
+
+    def op(db):
+        context = service.compile_context(
+            db, project=project, query=query, token_budget=token_budget
+        )
+        return context + SYNC_REMINDER.format(freshness=_freshness(service.last_saved(db, project)))
+
+    return await _run(op)
+
+
+def _freshness(last: datetime | None, now: datetime | None = None) -> str:
+    if last is None:
+        return "Nothing is saved for this project yet.\n"
+    days = ((now or datetime.now(UTC)) - last).days
+    if days < STALE_AFTER_DAYS:
+        return ""
+    return (
+        f"Last saved {days} days ago, so recent work is probably missing. If this "
+        "conversation covers anything newer, save it now.\n"
     )
 
 
@@ -77,6 +113,10 @@ async def save_memory(
     source: str | None = None,
 ) -> dict:
     """Save one durable memory for a project.
+
+    Call this proactively, in the same turn, whenever the conversation produces a
+    decision, fact, preference, plan, completed work or failed approach worth keeping.
+    Do not wait for the user to ask; memvault only knows what you save.
 
     kind: fact | decision | preference | task | note
     status: verified (confirmed true now) | proposed (planned or unconfirmed)
@@ -136,6 +176,7 @@ async def checkpoint(
 ) -> dict:
     """Record where work on a project stands so another model or session can continue.
 
+    Call this unprompted after any substantial piece of work and before a conversation ends.
     Replaces the project's previous checkpoint.
     """
 

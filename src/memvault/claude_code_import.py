@@ -198,7 +198,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Import failed ({resp.status_code}): {resp.text}", file=sys.stderr)
         return 1
     result = resp.json()
-    print(f"Imported {result['imported']}, skipped {result['skipped_duplicates']} already present.")
+    print(
+        f"Imported {result['imported']}, skipped {result['skipped_duplicates']} already present, "
+        f"replaced {result.get('superseded', 0)} older versions of edited files."
+    )
     return 0
 
 

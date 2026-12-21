@@ -129,6 +129,7 @@ class ImportRequest(BaseModel):
 class ImportResult(BaseModel):
     imported: int
     skipped_duplicates: int
+    superseded: int = 0
     id_map: dict[str, int]
 
 

@@ -88,3 +88,58 @@ def test_import_validation(client, auth):
     )
     assert bad_kind.status_code == 422
     assert client.post("/api/import", json={"memories": []}).status_code == 401
+
+
+def _synced(content, name="db-choice", project="sync"):
+    return {
+        "project": project,
+        "content": content,
+        "source": "claude-code-memory",
+        "meta": {"claude_code_name": name, "file": f"{name}.md"},
+    }
+
+
+@requires_db
+def test_reimporting_an_edited_file_supersedes_the_old_memory(client, auth):
+    client.post("/api/import", json={"memories": [_synced("DB is MySQL 8")]}, headers=auth)
+    old = client.get("/api/memories", params={"project": "sync"}, headers=auth).json()["items"]
+    assert len(old) == 1
+    old_id = old[0]["id"]
+
+    again = client.post(
+        "/api/import",
+        json={"memories": [_synced("DB is MySQL 8"), _synced("DB is PostgreSQL 16")]},
+        headers=auth,
+    ).json()
+    assert again["imported"] == 1 and again["skipped_duplicates"] == 1
+    assert again["superseded"] == 1
+
+    replaced = client.get(f"/api/memories/{old_id}", headers=auth).json()
+    assert replaced["status"] == "superseded"
+    current = client.get(
+        "/api/memories", params={"project": "sync", "status": "verified"}, headers=auth
+    ).json()["items"]
+    assert [m["content"] for m in current] == ["DB is PostgreSQL 16"]
+    assert replaced["superseded_by_id"] == current[0]["id"]
+
+
+@requires_db
+def test_synced_memories_only_replace_the_same_file(client, auth):
+    client.post(
+        "/api/import",
+        json={
+            "memories": [
+                _synced("Uses Redis", name="cache"),
+                {"project": "sync", "content": "Hand-saved note", "source": "chatgpt"},
+            ]
+        },
+        headers=auth,
+    )
+    r = client.post(
+        "/api/import", json={"memories": [_synced("Uses Postgres", name="db")]}, headers=auth
+    ).json()
+    assert r["imported"] == 1 and r["superseded"] == 0
+    current = client.get(
+        "/api/memories", params={"project": "sync", "status": "verified"}, headers=auth
+    ).json()["items"]
+    assert len(current) == 3

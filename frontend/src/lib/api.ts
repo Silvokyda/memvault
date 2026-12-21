@@ -76,6 +76,7 @@ export interface SaveResult {
 export interface ImportResult {
   imported: number
   skipped_duplicates: number
+  superseded?: number
   id_map: Record<string, number>
 }
 

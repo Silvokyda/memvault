@@ -69,6 +69,7 @@ def test_mcp_tools_round_trip(migrated):
                     result = await session.call_tool("get_context", {"project": "demo"})
                     text_out = result.content[0].text
                     assert "Next.js" in text_out and "Add form" in text_out
+                    assert "## Keep this memory current" in text_out
 
     asyncio.run(run())
 

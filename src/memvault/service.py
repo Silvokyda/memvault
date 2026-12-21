@@ -31,6 +31,9 @@ MAX_QUERY_CHARS = 2_000
 MAX_SUPERSEDES = 100
 MAX_IMPORT_MEMORIES = 5_000
 IMPORT_EMBED_BATCH = 100
+# Meta field naming the file a memory was synced from (see claude_code_import). An edited
+# file arrives with new content under the same name and replaces the memory it came from.
+SYNC_NAME_FIELD = "claude_code_name"
 
 
 class NotFoundError(LookupError):
@@ -242,6 +245,10 @@ def import_memories(db: Session, items: list[dict], *, project: str | None = Non
     to the new ids. Embeddings are recomputed with the current provider. A memory whose
     project, kind and content already exist is skipped, so re-running an import is safe.
     `project`, if given, overrides the project of every imported memory.
+
+    A memory synced from a file (its meta names the file, see SYNC_NAME_FIELD) whose
+    content changed supersedes the current memory from the same file and source, so an
+    edited file does not leave two contradictory current memories.
     """
     if len(items) > MAX_IMPORT_MEMORIES:
         raise ValueError(f"at most {MAX_IMPORT_MEMORIES} memories per import")
@@ -344,11 +351,13 @@ def import_memories(db: Session, items: list[dict], *, project: str | None = Non
             # Superseded memories whose replacement was not imported stay superseded
             # (history), just without a link.
             memory.superseded_by_id = id_map.get(p["superseded_by_old"])
+    replaced = _supersede_synced(db, new_rows)
     db.flush()
 
     return {
         "imported": len(new_rows),
         "skipped_duplicates": skipped,
+        "superseded": replaced,
         "id_map": {str(k): v for k, v in id_map.items()},
     }
 
@@ -646,6 +655,13 @@ def list_projects(db: Session) -> list[dict]:
     ]
 
 
+def last_saved(db: Session, project: str) -> datetime | None:
+    """When the newest memory in a project was saved, or None if it has none."""
+    return db.scalar(
+        select(func.max(Memory.created_at)).where(Memory.project == _clean_project(project))
+    )
+
+
 def export(db: Session, project: str | None = None) -> list[dict]:
     stmt = select(Memory).order_by(Memory.id)
     if project:
@@ -685,6 +701,44 @@ def _get(db: Session, memory_id: int) -> Memory:
     if memory is None:
         raise NotFoundError(f"memory {memory_id} not found")
     return memory
+
+
+def _sync_key(project: str, source: str | None, meta: dict | None) -> tuple | None:
+    name = (meta or {}).get(SYNC_NAME_FIELD)
+    if not source or not isinstance(name, str) or not name:
+        return None
+    return (project, source, name)
+
+
+def _supersede_synced(db: Session, new_rows: list[tuple[dict, Memory]]) -> int:
+    """Mark current memories from the same synced file as replaced by the new import.
+
+    Returns how many memories were superseded.
+    """
+    incoming: dict[tuple, Memory] = {}
+    for _, memory in new_rows:
+        key = _sync_key(memory.project, memory.source, memory.meta)
+        if key and memory.status != MemoryStatus.SUPERSEDED:
+            incoming[key] = memory
+    if not incoming:
+        return 0
+    new_ids = {m.id for m in incoming.values()}
+    candidates = db.scalars(
+        select(Memory).where(
+            Memory.project.in_({k[0] for k in incoming}),
+            Memory.source.in_({k[1] for k in incoming}),
+            Memory.status != MemoryStatus.SUPERSEDED,
+            Memory.id.not_in(new_ids),
+        )
+    )
+    count = 0
+    for old in candidates:
+        new = incoming.get(_sync_key(old.project, old.source, old.meta))
+        if new is not None:
+            old.status = MemoryStatus.SUPERSEDED
+            old.superseded_by_id = new.id
+            count += 1
+    return count
 
 
 def _mark_superseded(db: Session, old_id: int, new: Memory) -> None:
