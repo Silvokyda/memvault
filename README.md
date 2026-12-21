@@ -184,8 +184,39 @@ memvault-import-claude-code --apply     # import into http://localhost:8000
 Each project folder becomes a memvault project (`...-Desktop-myapp` becomes `myapp`; use
 `--project NAME` to override). Memory types map to kinds: `project` becomes a fact, `user` and
 `feedback` become preferences, `reference` becomes a note. Re-running skips anything already
-imported. Options: `--url`, `--token` (defaults to `MEMVAULT_API_TOKEN` or `.env`), `--source`.
-Afterwards, keep new memories in one place so the two copies don't drift apart.
+imported, and an edited file replaces the memory it was imported from. Options: `--url`
+(defaults to `MEMVAULT_URL`), `--token` (defaults to `MEMVAULT_API_TOKEN` or `.env`), `--source`.
+
+#### Sync automatically
+
+To keep memvault in step with Claude Code without running anything, add a `Stop` hook to
+`~/.claude/settings.json`. It runs after every reply, uploads only when a memory file changed,
+and takes the server URL and token from the memvault MCP server you already added to Claude Code:
+
+```json
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "memvault-import-claude-code --apply --from-claude-config --if-changed --quiet",
+            "timeout": 60
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+Use the full path to `memvault-import-claude-code` if it is not on `PATH` (for example
+`.venv/Scripts/memvault-import-claude-code.exe` on Windows).
+
+Clients without hooks, such as ChatGPT and Claude.ai, save through the MCP tools. The server
+tells them to save durable information as it comes up without being asked, and `get_context`
+ends with a reminder that says when a project has not been saved to recently.
 
 ## Connect your AI clients
 

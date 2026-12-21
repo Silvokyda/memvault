@@ -3,6 +3,16 @@
 All notable changes are listed here. memvault follows [semantic versioning](https://semver.org);
 until 1.0, minor versions may include breaking changes, which are called out below.
 
+## [0.6.2] - 2026-12-21
+
+### Added
+
+- Automatic Claude Code sync. `memvault-import-claude-code` gains `--from-claude-config`, which
+  takes the server URL and token from the memvault MCP server in `~/.claude.json`, `--if-changed`,
+  which skips the upload when no memory file changed since the last successful sync, and
+  `--quiet`. Together they can run from a Claude Code `Stop` hook; see the README.
+- `MEMVAULT_URL` sets the importer's default server URL.
+
 ## [0.6.1] - 2026-12-21
 
 ### Changed
